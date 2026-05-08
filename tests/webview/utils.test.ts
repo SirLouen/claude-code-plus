@@ -1,0 +1,129 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
+import {
+  buildPermissionHint,
+  escapeAttr,
+  escapeHtml,
+  humanAgo,
+  isPermissionDenial,
+  newId,
+  parsePermissionDenial,
+  statusLabel,
+} from '../../src/webview/utils';
+
+describe('escapeHtml', () => {
+  it('escapes the standard XSS-relevant chars', () => {
+    expect(escapeHtml('<a href="x">"\'&</a>'))
+      .toBe('&lt;a href=&quot;x&quot;&gt;&quot;&#39;&amp;&lt;/a&gt;');
+  });
+  it('coerces non-strings to strings', () => {
+    expect(escapeHtml(42)).toBe('42');
+    expect(escapeHtml(null)).toBe('null');
+  });
+});
+
+describe('escapeAttr', () => {
+  it('also escapes backticks', () => {
+    expect(escapeAttr('a`b')).toBe('a&#96;b');
+  });
+});
+
+describe('newId', () => {
+  it('returns a stable shape', () => {
+    const id = newId();
+    expect(id).toMatch(/^m-\d+-[a-z0-9]{1,5}$/);
+  });
+  it('respects a custom prefix', () => {
+    expect(newId('a')).toMatch(/^a-\d+-/);
+  });
+  it('returns distinct ids on consecutive calls', () => {
+    const ids = new Set([newId(), newId(), newId(), newId()]);
+    expect(ids.size).toBe(4);
+  });
+});
+
+describe('humanAgo', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T12:00:00Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('returns "just now" for sub-minute deltas', () => {
+    expect(humanAgo(Date.now() - 30_000)).toBe('just now');
+  });
+  it('formats minutes / hours / days / months / years correctly', () => {
+    const now = Date.now();
+    expect(humanAgo(now - 5 * 60 * 1000)).toBe('5 min ago');
+    expect(humanAgo(now - 2 * 60 * 60 * 1000)).toBe('2 hours ago');
+    expect(humanAgo(now - 1 * 60 * 60 * 1000)).toBe('1 hour ago');
+    expect(humanAgo(now - 3 * 24 * 60 * 60 * 1000)).toBe('3 days ago');
+    expect(humanAgo(now - 1 * 24 * 60 * 60 * 1000)).toBe('1 day ago');
+    expect(humanAgo(now - 90 * 24 * 60 * 60 * 1000)).toBe('3 months ago');
+    expect(humanAgo(now - 400 * 24 * 60 * 60 * 1000)).toBe('1 year ago');
+  });
+});
+
+describe('isPermissionDenial', () => {
+  it('matches the canonical denial message', () => {
+    expect(isPermissionDenial(
+      "Claude requested permissions to write to /foo/bar.txt, but you haven't granted it yet."
+    )).toBe(true);
+  });
+  it('matches with curly apostrophe too', () => {
+    expect(isPermissionDenial(
+      'Claude requested permission to use Bash, but you haven’t granted it yet.'
+    )).toBe(true);
+  });
+  it('rejects unrelated errors', () => {
+    expect(isPermissionDenial('File not found')).toBe(false);
+    expect(isPermissionDenial('')).toBe(false);
+  });
+});
+
+describe('parsePermissionDenial', () => {
+  it('extracts action + target from a write denial', () => {
+    const r = parsePermissionDenial(
+      "Claude requested permissions to write to /home/foo/bar.txt, but you haven't granted it yet."
+    );
+    expect(r.action).toBe('write to');
+    expect(r.target).toBe('/home/foo/bar.txt');
+  });
+
+  it('falls back gracefully when the pattern doesn\'t match', () => {
+    const r = parsePermissionDenial('something different entirely');
+    expect(r.action).toBe('');
+    expect(r.target).toBe('something different entirely');
+  });
+});
+
+describe('buildPermissionHint', () => {
+  it('does not suggest the mode you are already on', () => {
+    expect(buildPermissionHint('acceptEdits', 'write to')).not.toMatch(/Switch to "acceptEdits"/i);
+    expect(buildPermissionHint('acceptEdits', 'write to')).not.toMatch(/Switch to "Edit automatically"/i);
+  });
+  it('recommends acceptEdits for edit-ish actions in default mode', () => {
+    expect(buildPermissionHint('default', 'write to'))
+      .toMatch(/Edit automatically/);
+  });
+  it('recommends bypass for non-edit actions in default mode', () => {
+    expect(buildPermissionHint('default', 'use bash'))
+      .toMatch(/Bypass all/);
+  });
+  it('warns about plan mode', () => {
+    expect(buildPermissionHint('plan', 'anything')).toMatch(/Plan mode is active/);
+  });
+});
+
+describe('statusLabel', () => {
+  it.each([
+    ['thinking', 'thinking…'],
+    ['waiting', 'waiting for your input'],
+    ['done', 'done'],
+    ['error', 'error'],
+    ['idle', 'idle'],
+    [undefined, 'idle'],
+    ['anything-else', 'idle'],
+  ])('maps %s → %s', (input, expected) => {
+    expect(statusLabel(input)).toBe(expected);
+  });
+});
