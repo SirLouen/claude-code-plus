@@ -19,6 +19,12 @@ export interface SendOptions {
   sessionId?: string;
   signal?: AbortSignal;
   onEvent: (event: ClaudeEvent) => void;
+  /**
+   * Per-call override for `--permission-mode`. When set, takes precedence over
+   * the `ccplus.permissionMode` setting. Used by the Accept-permission flow to
+   * retry a denied turn with `bypassPermissions` for a single send.
+   */
+  permissionModeOverride?: string;
 }
 
 /**
@@ -37,7 +43,10 @@ export class ClaudeClient {
 
   async send(opts: SendOptions): Promise<void> {
     const binary = this.resolveBinary();
-    const model = vscode.workspace.getConfiguration('ccplus').get<string>('model') ?? '';
+    const cfg = vscode.workspace.getConfiguration('ccplus');
+    const model = cfg.get<string>('model') ?? '';
+    const permissionMode =
+      opts.permissionModeOverride ?? cfg.get<string>('permissionMode') ?? 'default';
 
     // `claude --print` runs non-interactively and emits stream-json events.
     // --include-partial-messages gives us token-level streaming for nicer UX.
@@ -50,6 +59,10 @@ export class ClaudeClient {
 
     if (model.trim()) {
       args.push('--model', model.trim());
+    }
+    // 'default' is the CLI's own default; only pass the flag when we override.
+    if (permissionMode && permissionMode !== 'default') {
+      args.push('--permission-mode', permissionMode);
     }
     if (opts.sessionId) {
       args.push('--resume', opts.sessionId);

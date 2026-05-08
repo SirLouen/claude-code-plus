@@ -86,6 +86,15 @@ export type InboundMessage =
   | { type: 'list_sessions' }
   | { type: 'open_session'; sessionId: string; title: string; cwd?: string }
   | { type: 'rename_conversation'; convId: string; title: string }
+  | { type: 'open_settings'; section?: string }
+  | { type: 'set_permission_mode'; mode: string }
+  | {
+      type: 'accept_permission';
+      convId: string;
+      /** Pre-allocated assistant msgId for the retry turn. */
+      msgId: string;
+    }
+  | { type: 'cancel_permission'; convId: string }
   | {
       type: 'answer';
       convId: string;
@@ -97,7 +106,7 @@ export type InboundMessage =
 
 /** Outbound: extension → webview */
 export type OutboundMessage =
-  | { type: 'init'; binary: string; cwd?: string }
+  | { type: 'init'; binary: string; cwd?: string; permissionMode?: string }
   | { type: 'conversations'; list: ConversationInfo[]; activeId?: string }
   | { type: 'append'; convId: string; msgId: string; text: string }
   | { type: 'tool_use'; convId: string; payload: { name: string; input: unknown } }
@@ -112,6 +121,7 @@ export type OutboundMessage =
       payload?: { durationMs?: number; cost?: number; sessionId?: string };
     }
   | { type: 'cleared'; convId: string }
+  | { type: 'permission_mode'; mode: string }
   | { type: 'sessions'; list: SessionListItem[] }
   | {
       type: 'replay';

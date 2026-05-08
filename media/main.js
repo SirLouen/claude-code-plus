@@ -23,6 +23,7 @@
   /** @type {Map<string, string>} */ const tabStatuses = new Map();
   /** @type {Map<string, string>} */ const tabTitles = new Map();
   let activeId = /** @type {string | undefined} */ (undefined);
+  let currentPermissionMode = /** @type {string | undefined} */ (undefined);
 
   // ---------- Markdown -------------------------------------------------------
   const marked = /** @type {any} */ (window).marked;
@@ -114,6 +115,126 @@
   chipStrip.id = 'chip-strip';
   chipStrip.hidden = true;
   if (composer) composer.insertBefore(chipStrip, composerRow);
+
+  // Inject the permission-mode picker just before the send button.
+  const PERMISSION_MODE_OPTIONS = [
+    {
+      mode: 'default',
+      icon: '✋',
+      label: 'Ask before edits',
+      desc: 'Claude asks before each tool use. Use Accept/Cancel inline to grant per-turn.',
+    },
+    {
+      mode: 'acceptEdits',
+      icon: '⚡',
+      label: 'Edit automatically',
+      desc: 'Auto-approve Edit / Write / MultiEdit. Other tools still ask.',
+    },
+    {
+      mode: 'plan',
+      icon: '🗺',
+      label: 'Plan mode',
+      desc: 'Claude proposes a plan; no tools actually run.',
+    },
+    {
+      mode: 'bypassPermissions',
+      icon: '🚀',
+      label: 'Bypass all',
+      desc: 'Auto-approve every tool. Use with care.',
+    },
+  ];
+
+  const modeWrap = document.createElement('div');
+  modeWrap.id = 'mode-picker-wrap';
+  const modeBtn = document.createElement('button');
+  modeBtn.type = 'button';
+  modeBtn.id = 'mode-picker-btn';
+  modeBtn.title = 'Permission mode';
+  modeBtn.innerHTML =
+    '<span class="mode-icon">✋</span><span class="mode-label">…</span><span class="mode-caret">▾</span>';
+  modeWrap.appendChild(modeBtn);
+  const modePop = document.createElement('div');
+  modePop.id = 'mode-picker-pop';
+  modePop.hidden = true;
+  for (const opt of PERMISSION_MODE_OPTIONS) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'mode-option';
+    row.dataset.mode = opt.mode;
+    const ic = document.createElement('span');
+    ic.className = 'mode-option-icon';
+    ic.textContent = opt.icon;
+    row.appendChild(ic);
+    const body = document.createElement('span');
+    body.className = 'mode-option-body';
+    const name = document.createElement('span');
+    name.className = 'mode-option-name';
+    name.textContent = opt.label;
+    body.appendChild(name);
+    const desc = document.createElement('span');
+    desc.className = 'mode-option-desc';
+    desc.textContent = opt.desc;
+    body.appendChild(desc);
+    row.appendChild(body);
+    modePop.appendChild(row);
+  }
+  modeWrap.appendChild(modePop);
+  // Place the picker just before the send button in the composer row.
+  if (sendBtn && sendBtn.parentNode === composerRow) {
+    composerRow.insertBefore(modeWrap, sendBtn);
+  } else {
+    composerRow.appendChild(modeWrap);
+  }
+
+  function syncModeButton() {
+    const m = currentPermissionMode || 'default';
+    const opt = PERMISSION_MODE_OPTIONS.find((o) => o.mode === m) || PERMISSION_MODE_OPTIONS[0];
+    const ic = modeBtn.querySelector('.mode-icon');
+    const lbl = modeBtn.querySelector('.mode-label');
+    if (ic) ic.textContent = opt.icon;
+    if (lbl) lbl.textContent = opt.label;
+    modeBtn.title = `Permission mode: ${opt.label}`;
+    // Highlight current option in the popup.
+    modePop.querySelectorAll('.mode-option').forEach((row) => {
+      row.classList.toggle('active', row.dataset.mode === m);
+    });
+    // Mirror in the status bar.
+    if (currentPermissionMode) {
+      reflectStatusBarMode(opt.label);
+    }
+  }
+
+  function reflectStatusBarMode(label) {
+    // Status text is "connected • <bin> • perms: <mode>". Update just the perms tail.
+    const cur = statusText.textContent || '';
+    const tail = ` • perms: ${label}`;
+    const idx = cur.indexOf(' • perms:');
+    statusText.textContent = idx >= 0 ? cur.slice(0, idx) + tail : cur + tail;
+  }
+
+  modeBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    modePop.hidden = !modePop.hidden;
+  });
+  modePop.addEventListener('click', (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    const row = /** @type {HTMLElement | null} */ (t.closest('.mode-option'));
+    if (!row) return;
+    const mode = row.dataset.mode;
+    if (!mode || mode === currentPermissionMode) {
+      modePop.hidden = true;
+      return;
+    }
+    currentPermissionMode = mode;
+    syncModeButton();
+    modePop.hidden = true;
+    vscode.postMessage({ type: 'set_permission_mode', mode });
+  });
+  // Close popup on outside click.
+  document.addEventListener('click', (e) => {
+    if (modePop.hidden) return;
+    if (!modeWrap.contains(/** @type {Node} */ (e.target))) modePop.hidden = true;
+  });
 
   function addAttachment(file) {
     const reader = new FileReader();
@@ -294,6 +415,14 @@
   }
 
   function appendToolResult(convId, content, isError) {
+    const txt = (content ?? '').toString();
+    // Detect Claude's permission-denied tool_result and render with a clear UI
+    // instead of dumping the raw error.
+    if (isError && isPermissionDenial(txt)) {
+      appendPermissionDenied(convId, txt);
+      return;
+    }
+
     const container = ensureContainer(convId);
     const el = document.createElement('div');
     el.className = 'msg tool';
@@ -303,13 +432,140 @@
     head.textContent = isError ? '↳ result (error)' : '↳ result';
     const body = document.createElement('pre');
     body.className = 'tool-body';
-    let txt = (content ?? '').toString();
-    if (txt.length > 800) txt = txt.slice(0, 800) + '…';
-    body.textContent = txt;
+    const truncated = txt.length > 800 ? txt.slice(0, 800) + '…' : txt;
+    body.textContent = truncated;
     el.appendChild(head);
     el.appendChild(body);
     container.appendChild(el);
     scrollToBottom(container);
+  }
+
+  // ---------- Permission denial card ----------------------------------------
+  // Sample message:
+  //   "Claude requested permissions to write to /path/to/file, but you
+  //    haven't granted it yet."
+  function isPermissionDenial(s) {
+    if (!s) return false;
+    return /Claude requested permissions? to/i.test(s)
+      && /haven['’]t\s+granted/i.test(s);
+  }
+
+  /**
+   * Try to split a permission denial message into:
+   *   { action: "write to", target: "/abs/path" }
+   * Falls back to {action: "", target: <full message>} if the pattern doesn't match.
+   */
+  function parsePermissionDenial(s) {
+    const m = /Claude requested permissions? to\s+([^,]+?)(?:,|$)/i.exec(s);
+    if (!m) return { action: '', target: s };
+    const tail = m[1].trim();
+    // Split into verb + target. e.g. "write to /a/b" → action: "write to", target: "/a/b"
+    const sm = /^([\w\s-]+?\s+to|use|run|execute|read|edit|write|fetch)\s+(.+)$/i.exec(tail);
+    if (sm) return { action: sm[1].trim(), target: sm[2].trim() };
+    return { action: '', target: tail };
+  }
+
+  /**
+   * Build a context-aware hint text, never suggesting the mode you're already
+   * on. Different actions need different solutions (Edit/Write → acceptEdits,
+   * Bash → bypassPermissions).
+   */
+  function buildPermissionHint(currentMode, action) {
+    const isEditish = !!action && /\b(write|edit|read|multi)/i.test(action);
+    if (currentMode === 'plan') {
+      return 'Plan mode is active — Claude can only propose, never execute. Switch to "Ask before edits" or "Edit automatically" to allow tool execution.';
+    }
+    if (currentMode === 'bypassPermissions') {
+      // Shouldn't normally see denials in this mode, but be safe.
+      return 'You are already in "Bypass all" mode — this denial is unexpected.';
+    }
+    if (currentMode === 'acceptEdits') {
+      return 'Edit/Write are auto-approved, but other tools (Bash, MCP, etc.) still ask. Switch to "Bypass all" to auto-approve those too (use with care).';
+    }
+    // default
+    if (isEditish) {
+      return 'Switch to "Edit automatically" to auto-approve Edit/Write, or use Accept below to allow this one turn.';
+    }
+    return 'Switch to "Bypass all" to auto-approve every tool, or use Accept below to allow this one turn.';
+  }
+
+  function appendPermissionDenied(convId, content) {
+    const container = ensureContainer(convId);
+    const { action, target } = parsePermissionDenial(content);
+
+    const el = document.createElement('div');
+    el.className = 'msg permission';
+
+    const head = document.createElement('div');
+    head.className = 'permission-head';
+    head.textContent = '🔒 Permission required';
+    el.appendChild(head);
+
+    const lead = document.createElement('div');
+    lead.className = 'permission-lead';
+    lead.textContent = action
+      ? `Claude wants to ${action}:`
+      : 'Claude needs permission to perform this action.';
+    el.appendChild(lead);
+
+    if (target) {
+      const tgt = document.createElement('div');
+      tgt.className = 'permission-target';
+      tgt.textContent = target;
+      el.appendChild(tgt);
+    }
+
+    const hint = document.createElement('div');
+    hint.className = 'permission-hint';
+    hint.textContent = buildPermissionHint(currentPermissionMode || 'default', action);
+    el.appendChild(hint);
+
+    const actions = document.createElement('div');
+    actions.className = 'permission-actions';
+
+    const acceptBtn = document.createElement('button');
+    acceptBtn.type = 'button';
+    acceptBtn.className = 'permission-btn permission-btn-accept';
+    acceptBtn.dataset.action = 'accept';
+    acceptBtn.textContent = 'Accept';
+    actions.appendChild(acceptBtn);
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'permission-btn permission-btn-cancel';
+    cancelBtn.dataset.action = 'cancel';
+    cancelBtn.textContent = 'Cancel';
+    actions.appendChild(cancelBtn);
+
+    const settingsBtn = document.createElement('button');
+    settingsBtn.type = 'button';
+    settingsBtn.className = 'permission-btn permission-btn-settings';
+    settingsBtn.dataset.action = 'open-settings';
+    settingsBtn.textContent = 'Settings…';
+    actions.appendChild(settingsBtn);
+
+    el.appendChild(actions);
+
+    container.appendChild(el);
+    scrollToBottom(container);
+  }
+
+  /**
+   * Lock the most recent (unresolved) permission card, replace its actions
+   * with a small status footer, and visually grey it out.
+   */
+  function lockPermissionCard(convId, status) {
+    const container = ensureContainer(convId);
+    const cards = container.querySelectorAll('.msg.permission:not(.locked)');
+    const card = cards[cards.length - 1];
+    if (!card) return;
+    card.classList.add('locked');
+    const actions = card.querySelector('.permission-actions');
+    if (actions) actions.remove();
+    const echo = document.createElement('div');
+    echo.className = 'permission-echo';
+    echo.textContent = status === 'accepted' ? '→ Accepted (retrying with bypass)' : '→ Cancelled';
+    card.appendChild(echo);
   }
 
   // ---------- AskUserQuestion card ------------------------------------------
@@ -775,6 +1031,28 @@
     const target = /** @type {HTMLElement} */ (e.target);
     if (!target) return;
 
+    // Permission card buttons (Accept / Cancel / Settings)
+    if (target.classList.contains('permission-btn')) {
+      const action = target.dataset.action;
+      if (!activeId) return;
+      if (action === 'open-settings') {
+        vscode.postMessage({ type: 'open_settings', section: 'ccplus.permissionMode' });
+      } else if (action === 'accept') {
+        // Mint an assistant bubble for the retry turn so streamed deltas have
+        // a render target — same pattern as submitAnswers().
+        const msgId = newId();
+        const bubble = appendMsg(activeId, 'assistant', '', msgId);
+        assistantBubbles.get(activeId)?.set(msgId, bubble);
+        assistantBuffers.get(activeId)?.set(msgId, '');
+        lockPermissionCard(activeId, 'accepted');
+        vscode.postMessage({ type: 'accept_permission', convId: activeId, msgId });
+      } else if (action === 'cancel') {
+        lockPermissionCard(activeId, 'cancelled');
+        vscode.postMessage({ type: 'cancel_permission', convId: activeId });
+      }
+      return;
+    }
+
     // Copy button
     if (target.classList.contains('copy-btn')) {
       const wrap = target.closest('.code-block');
@@ -874,7 +1152,17 @@
     const msg = e.data;
     switch (msg.type) {
       case 'init':
-        setStatus('ok', 'connected • ' + (msg.binary ?? 'claude'));
+        currentPermissionMode = msg.permissionMode || 'default';
+        setStatus(
+          'ok',
+          `connected • ${msg.binary ?? 'claude'} • perms: ${currentPermissionMode}`,
+        );
+        syncModeButton();
+        break;
+
+      case 'permission_mode':
+        currentPermissionMode = msg.mode;
+        syncModeButton();
         break;
 
       case 'conversations':

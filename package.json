@@ -73,6 +73,18 @@
           "type": "string",
           "default": "",
           "description": "Optional model override (e.g. `claude-sonnet-4-6`). Leave empty to use Claude Code's default."
+        },
+        "ccplus.permissionMode": {
+          "type": "string",
+          "enum": ["default", "acceptEdits", "bypassPermissions", "plan"],
+          "enumDescriptions": [
+            "Ask for permission per tool use — fails in --print mode and is the source of 'Claude requested permissions' errors.",
+            "Auto-approve Edit / Write / MultiEdit; still ask for Bash and other tools. Recommended default.",
+            "Auto-approve every tool call. DANGEROUS — Claude can run arbitrary Bash, modify any file, etc., without your confirmation.",
+            "Plan mode — Claude proposes changes but can't actually execute tools."
+          ],
+          "default": "default",
+          "description": "Maps to `claude --permission-mode`. Controls how tool-use permissions are handled. Use the picker in the chat composer for quick switches without opening settings."
         }
       }
     }

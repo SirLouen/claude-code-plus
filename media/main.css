@@ -668,6 +668,182 @@ body {
   color: var(--vscode-button-foreground);
 }
 
+/* ---------- Permission denial card ---------- */
+.msg.permission {
+  align-self: stretch;
+  max-width: 100%;
+  background: var(--vscode-inputValidation-warningBackground, rgba(255, 152, 0, 0.08));
+  border: 1px solid var(--vscode-charts-orange, #ff9800);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+.permission-head {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--vscode-charts-orange, #ff9800);
+  margin-bottom: 6px;
+}
+.permission-lead {
+  font-size: 12.5px;
+  color: var(--vscode-foreground);
+  margin-bottom: 4px;
+}
+.permission-target {
+  font-family: var(--vscode-editor-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 12px;
+  color: var(--vscode-foreground);
+  background: var(--code-bg);
+  border: 1px solid var(--code-border);
+  border-radius: 3px;
+  padding: 4px 8px;
+  margin-bottom: 8px;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+.permission-hint {
+  font-size: 11px;
+  color: var(--muted-fg);
+  margin-bottom: 8px;
+  line-height: 1.45;
+}
+.permission-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.permission-btn {
+  background: var(--vscode-button-background);
+  color: var(--vscode-button-foreground);
+  border: 0;
+  border-radius: var(--radius);
+  padding: 4px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.permission-btn:hover { background: var(--vscode-button-hoverBackground); }
+.permission-btn-cancel,
+.permission-btn-settings {
+  background: var(--vscode-button-secondaryBackground, transparent);
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  border: 1px solid var(--vscode-input-border, var(--code-border));
+}
+.permission-btn-cancel:hover,
+.permission-btn-settings:hover {
+  background: var(--vscode-button-secondaryHoverBackground, var(--vscode-list-hoverBackground));
+}
+.permission-btn-accept {
+  background: var(--vscode-charts-green, #4caf50);
+  color: var(--vscode-button-foreground, white);
+}
+.permission-btn-accept:hover { filter: brightness(1.1); }
+
+.msg.permission.locked {
+  opacity: 0.75;
+  border-color: var(--code-border);
+}
+.msg.permission.locked .permission-head { color: var(--muted-fg); }
+.permission-echo {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--code-border);
+  font-size: 11.5px;
+  color: var(--muted-fg);
+}
+
+/* ---------- Permission mode picker (in composer) ---------- */
+#mode-picker-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+#mode-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--muted-fg);
+  border: 1px solid var(--vscode-input-border, var(--code-border));
+  border-radius: var(--radius);
+  font-family: var(--vscode-font-family);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#mode-picker-btn:hover {
+  background: var(--vscode-list-hoverBackground);
+  color: var(--vscode-foreground);
+}
+#mode-picker-btn .mode-icon { font-size: 12px; line-height: 1; }
+#mode-picker-btn .mode-label {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#mode-picker-btn .mode-caret { font-size: 9px; opacity: 0.7; }
+
+#mode-picker-pop {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 0;
+  width: 280px;
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  padding: 4px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  z-index: 100;
+}
+#mode-picker-pop[hidden] { display: none; }
+
+.mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  padding: 8px 10px;
+  cursor: pointer;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+}
+.mode-option:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.mode-option.active {
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-input-background));
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+.mode-option-icon {
+  font-size: 14px;
+  line-height: 1.2;
+  width: 16px;
+  text-align: center;
+  flex: 0 0 auto;
+}
+.mode-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.mode-option-name {
+  font-size: 12px;
+  font-weight: 500;
+}
+.mode-option-desc {
+  font-size: 11px;
+  color: var(--muted-fg);
+  line-height: 1.35;
+}
+.mode-option.active .mode-option-desc { color: inherit; opacity: 0.85; }
+
 /* ---------- AskUserQuestion card ---------- */
 .msg.question {
   align-self: stretch;

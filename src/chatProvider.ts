@@ -32,6 +32,14 @@ interface Conversation {
   pendingQuestion?: AskUserQuestionInput;
   /** msgId of the assistant bubble currently being streamed (for done meta). */
   currentMsgId?: string;
+  /**
+   * One-shot permission override applied on the next send only — used by the
+   * Accept-permission button to retry a denied turn with `bypassPermissions`,
+   * then reverted to the configured mode.
+   */
+  nextTurnPermissionOverride?: string;
+  /** The most recent user prompt; used as the retry target when Accept fires. */
+  lastUserPrompt?: string;
 }
 
 export class ChatViewProvider implements vscode.WebviewViewProvider {
@@ -95,6 +103,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         case 'rename_conversation':
           this.handleRename(msg.convId, msg.title);
           break;
+        case 'open_settings':
+          vscode.commands.executeCommand(
+            'workbench.action.openSettings',
+            msg.section ?? '@ext:sirlouen.claude-code-plus',
+          );
+          break;
+        case 'set_permission_mode':
+          this.handleSetPermissionMode(msg.mode);
+          break;
+        case 'accept_permission':
+          this.handleAcceptPermission(msg.convId, msg.msgId);
+          break;
+        case 'cancel_permission':
+          /* visual-only — no extension action needed */
+          break;
       }
     });
   }
@@ -116,12 +139,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     if (this.conversations.size === 0) {
       this.createConversation(true);
     }
+    const cfg = vscode.workspace.getConfiguration('ccplus');
     this.post({
       type: 'init',
       cwd: this.workspaceRoot(),
-      binary:
-        vscode.workspace.getConfiguration('ccplus').get<string>('claudeBinaryPath') ||
-        'claude (auto)',
+      binary: cfg.get<string>('claudeBinaryPath') || 'claude (auto)',
+      permissionMode: cfg.get<string>('permissionMode') ?? 'acceptEdits',
     });
     this.broadcastConversations();
   }
@@ -143,6 +166,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     conv.abort = new AbortController();
     conv.currentMsgId = msgId;
     conv.pendingQuestion = undefined;
+    // Remember the user's text so a later "Accept permission" can retry it.
+    if (text.trim()) conv.lastUserPrompt = text;
+    // Consume the one-shot override (if any) so it only affects this send.
+    const permissionModeOverride = conv.nextTurnPermissionOverride;
+    conv.nextTurnPermissionOverride = undefined;
     this.setStatus(conv, 'thinking');
 
     // Materialize any clipboard images to disk and prepend @path references
@@ -173,6 +201,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         sessionId: conv.sessionId,
         signal: conv.abort.signal,
         onEvent,
+        permissionModeOverride,
       });
     } catch (err) {
       this.post({ type: 'error', convId: conv.id, msgId, text: (err as Error).message });
@@ -321,6 +350,39 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       if (conv.sessionId) await this.titles.set(conv.sessionId, trimmed);
     }
     this.broadcastConversations();
+  }
+
+  // ---------------------------------------- permission mode + retry-on-accept
+
+  /**
+   * Persist the new permission mode globally and tell the webview to update
+   * its picker + status bar. Writing at Global scope (not Workspace) so the
+   * choice follows the user across projects, mirroring how Claude's own UI
+   * treats this setting.
+   */
+  private async handleSetPermissionMode(mode: string) {
+    const valid = new Set(['default', 'acceptEdits', 'bypassPermissions', 'plan']);
+    if (!valid.has(mode)) return;
+    await vscode.workspace
+      .getConfiguration('ccplus')
+      .update('permissionMode', mode, vscode.ConfigurationTarget.Global);
+    this.post({ type: 'permission_mode', mode });
+  }
+
+  /**
+   * "Accept" on a permission-denied card. Retries the last user prompt with
+   * a one-shot `bypassPermissions` override so Claude can re-attempt the
+   * blocked tool call. The override is consumed on the next send.
+   */
+  private handleAcceptPermission(convId: string, msgId: string) {
+    const conv = this.conversations.get(convId);
+    if (!conv) return;
+    conv.nextTurnPermissionOverride = 'bypassPermissions';
+    const retryPrompt =
+      conv.lastUserPrompt
+        ? conv.lastUserPrompt
+        : 'Approved — please proceed with the action you tried.';
+    this.handleSend(conv.id, msgId, retryPrompt);
   }
 
   // ---------------------------------------------------------- event routing
