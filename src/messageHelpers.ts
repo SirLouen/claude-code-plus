@@ -25,6 +25,7 @@ export function oneLine(s: string): string {
  */
 export function toolResultToText(content: unknown): string {
   if (typeof content === 'string') return content;
+  if (content == null) return String(content); // 'null' or 'undefined'
   if (Array.isArray(content)) {
     return content
       .map((c: unknown) => {
@@ -37,7 +38,11 @@ export function toolResultToText(content: unknown): string {
       .join('');
   }
   try {
-    return JSON.stringify(content);
+    // JSON.stringify(undefined) returns undefined, but the early return above
+    // already handled that. For cyclic/unstringifiable values, fall through to
+    // String() in the catch.
+    const s = JSON.stringify(content);
+    return typeof s === 'string' ? s : String(content);
   } catch {
     return String(content);
   }

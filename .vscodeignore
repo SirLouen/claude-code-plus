@@ -1,8 +1,13 @@
 .vscode/**
 .vscode-test/**
 src/**
+tests/**
 **/*.ts
 **/*.map
 .gitignore
+.npmrc
 tsconfig.json
+tsconfig.webview.json
+vitest.config.ts
+esbuild.config.mjs
 node_modules/**

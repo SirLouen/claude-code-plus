@@ -90,17 +90,26 @@
     }
   },
   "scripts": {
-    "vscode:prepublish": "npm run compile",
-    "compile": "tsc -p ./",
-    "watch": "tsc -watch -p ./",
-    "package": "vsce package --allow-missing-repository --allow-star-activation"
+    "vscode:prepublish": "pnpm run compile",
+    "compile": "pnpm run compile:extension && pnpm run compile:webview",
+    "compile:extension": "tsc -p ./",
+    "compile:webview": "node esbuild.config.mjs",
+    "typecheck:webview": "tsc -p tsconfig.webview.json",
+    "watch": "concurrently -n ext,web -c blue,green \"tsc -watch -p ./\" \"node esbuild.config.mjs --watch\"",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package": "pnpm run compile && vsce package --allow-missing-repository --allow-star-activation"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^3.9.1",
-    "typescript": "^5.4.0"
+    "concurrently": "^9.0.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.4.0",
+    "vitest": "^3.0.0"
   },
+  "packageManager": "pnpm@9.15.0",
   "dependencies": {
     "@highlightjs/cdn-assets": "^11.11.1",
     "highlight.js": "^11.11.1",

@@ -1,0 +1,173 @@
+/**
+ * Entry point for the CC Plus webview bundle. Wires inbound message dispatch,
+ * global click delegation, and orchestrates the side-effecting modules
+ * (composer, tabs, sessions, replay) that register their own listeners on
+ * import.
+ */
+import { post } from './bridge';
+import type { OutboundMessage } from '../types';
+import { messagesHost, newTabBtn } from './dom';
+import {
+  assistantBubbles,
+  assistantBuffers,
+  messageContainers,
+  state,
+  tabStatuses,
+} from './state';
+import { setupMarked, renderMarkdown } from './markdown';
+import { setStatus } from './status';
+import { appendMsg } from './containers';
+import { syncModeButton } from './composer';
+import { renderTabs } from './tabs';
+import { renderSessions } from './sessions';
+import { renderReplay } from './replay';
+import { appendTool, appendToolResult, handlePermissionButtonClick } from './tools';
+import { appendQuestion, handleQuestionClick } from './questions';
+import { scrollToBottom } from './containers';
+
+// One-time setup of marked + hljs.
+setupMarked();
+
+// "+" button in the tab strip → ask extension to create a fresh conversation.
+newTabBtn.addEventListener('click', () => {
+  post({ type: 'new_conversation' });
+});
+
+// "I'm looking at this tab" — fades the green "done" indicator.
+messagesHost.addEventListener('mousedown', () => {
+  if (state.activeId) post({ type: 'mark_seen', convId: state.activeId });
+});
+
+// ---------- Click delegation -----------------------------------------------
+// Three responsibilities, in order of priority:
+//   1. Permission card buttons (Accept / Cancel / Settings)
+//   2. Code-block copy buttons
+//   3. AskUserQuestion options + submit
+messagesHost.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  if (!target) return;
+
+  if (handlePermissionButtonClick(target)) return;
+
+  if (target.classList.contains('copy-btn')) {
+    const wrap = target.closest('.code-block');
+    if (!wrap) return;
+    const codeEl = wrap.querySelector('pre code');
+    const text = codeEl ? codeEl.textContent || '' : '';
+    navigator.clipboard.writeText(text).then(
+      () => {
+        const orig = target.textContent;
+        target.textContent = 'Copied!';
+        target.classList.add('copied');
+        setTimeout(() => {
+          target.textContent = orig || 'Copy';
+          target.classList.remove('copied');
+        }, 1200);
+      },
+      () => { target.textContent = 'Failed'; setTimeout(() => (target.textContent = 'Copy'), 1200); },
+    );
+    return;
+  }
+
+  if (handleQuestionClick(target)) return;
+});
+
+// ---------- Inbound dispatch -----------------------------------------------
+window.addEventListener('message', (e: MessageEvent) => {
+  const msg = e.data as OutboundMessage;
+  switch (msg.type) {
+    case 'init':
+      state.currentPermissionMode = msg.permissionMode || 'default';
+      setStatus(
+        'ok',
+        `connected • ${msg.binary ?? 'claude'} • perms: ${state.currentPermissionMode}`,
+      );
+      syncModeButton();
+      break;
+
+    case 'permission_mode':
+      state.currentPermissionMode = msg.mode;
+      syncModeButton();
+      break;
+
+    case 'conversations':
+      renderTabs(msg.list, msg.activeId);
+      break;
+
+    case 'append': {
+      const buffers = assistantBuffers.get(msg.convId);
+      const bubbles = assistantBubbles.get(msg.convId);
+      const bubble = bubbles?.get(msg.msgId);
+      if (bubble && buffers) {
+        const buf = (buffers.get(msg.msgId) ?? '') + (msg.text ?? '');
+        buffers.set(msg.msgId, buf);
+        bubble.innerHTML = renderMarkdown(buf);
+        if (msg.convId === state.activeId) scrollToBottom();
+      }
+      break;
+    }
+
+    case 'tool_use':
+      appendTool(msg.convId, msg.payload.name, msg.payload.input);
+      break;
+
+    case 'tool_result':
+      appendToolResult(msg.convId, msg.payload.content, msg.payload.isError);
+      break;
+
+    case 'question':
+      appendQuestion(msg.convId, msg.payload);
+      break;
+
+    case 'system':
+      if (msg.convId) appendMsg(msg.convId, 'system', msg.text ?? '');
+      break;
+
+    case 'error':
+      appendMsg(msg.convId, 'error', msg.text ?? 'Unknown error');
+      break;
+
+    case 'done': {
+      const p = msg.payload ?? {};
+      const bubbles = assistantBubbles.get(msg.convId);
+      const bubble = msg.msgId ? bubbles?.get(msg.msgId) : undefined;
+      if (bubble && (p.durationMs != null || p.cost != null)) {
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const parts: string[] = [];
+        if (p.durationMs != null) parts.push(Math.round(p.durationMs) + 'ms');
+        if (p.cost != null) parts.push('$' + Number(p.cost).toFixed(4));
+        meta.textContent = parts.join(' • ');
+        bubble.appendChild(meta);
+      }
+      if (msg.msgId) {
+        bubbles?.delete(msg.msgId);
+        assistantBuffers.get(msg.convId)?.delete(msg.msgId);
+      }
+      break;
+    }
+
+    case 'cleared': {
+      const c = messageContainers.get(msg.convId);
+      if (c) c.innerHTML = '';
+      assistantBubbles.get(msg.convId)?.clear();
+      assistantBuffers.get(msg.convId)?.clear();
+      appendMsg(msg.convId, 'system', 'Chat cleared.');
+      break;
+    }
+
+    case 'sessions':
+      renderSessions(msg.list || []);
+      break;
+
+    case 'replay':
+      renderReplay(msg.convId, msg.entries || [], msg.totalCount || 0, !!msg.truncated);
+      break;
+  }
+});
+
+// Avoid unused suppressions (these are imported for their import-time side effects).
+void tabStatuses;
+
+// ---------- Bootstrap ------------------------------------------------------
+post({ type: 'ready' });

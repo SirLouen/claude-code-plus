@@ -1,0 +1,21 @@
+{
+  // Type-checking config for the webview source. Emission is handled by
+  // esbuild (see esbuild.config.mjs) — `noEmit: true` makes `tsc` purely
+  // a type-checker here.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": false,
+    "types": []
+  },
+  "include": ["src/webview/**/*", "src/types.ts"],
+  "exclude": ["node_modules", "out", "media", "**/*.test.ts"]
+}

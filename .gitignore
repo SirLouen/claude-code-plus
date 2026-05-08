@@ -2,3 +2,7 @@ node_modules/
 out/
 *.vsix
 .vscode-test/
+
+# Webview build artifacts
+media/main.js
+media/main.js.map

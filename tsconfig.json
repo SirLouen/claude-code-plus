@@ -13,5 +13,11 @@
     "resolveJsonModule": true
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", ".vscode-test", "out"]
+  "exclude": [
+    "node_modules",
+    ".vscode-test",
+    "out",
+    "src/webview/**",
+    "src/**/*.test.ts"
+  ]
 }
