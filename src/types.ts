@@ -36,6 +36,20 @@ export interface AnswerForQuestion {
   selections: string[];
 }
 
+/**
+ * An image attachment captured from the clipboard. The webview ships base64
+ * over the postMessage bridge; the extension materializes it as a temp file
+ * so it can be referenced via Claude's `@filepath` syntax.
+ */
+export interface ImageAttachment {
+  /** Display name shown in the user bubble (e.g., 'pasted-image.png'). */
+  name: string;
+  /** MIME type — image/png, image/jpeg, image/gif, image/webp. */
+  mimeType: string;
+  /** Raw base64 (no data: prefix). */
+  base64: string;
+}
+
 export interface SessionListItem {
   id: string;
   title: string;
@@ -57,7 +71,13 @@ export interface ReplayEntryWire {
 /** Inbound: webview → extension */
 export type InboundMessage =
   | { type: 'ready' }
-  | { type: 'send'; convId: string; msgId: string; text: string }
+  | {
+      type: 'send';
+      convId: string;
+      msgId: string;
+      text: string;
+      attachments?: ImageAttachment[];
+    }
   | { type: 'cancel'; convId: string }
   | { type: 'new_conversation' }
   | { type: 'switch_conversation'; convId: string }

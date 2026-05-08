@@ -1,3 +1,6 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import * as vscode from 'vscode';
 import { ClaudeClient, ClaudeEvent } from './claudeClient';
 import { listSessions, readSessionForReplay, sessionFilePath } from './sessionStore';
@@ -8,6 +11,7 @@ import {
   AskUserQuestionInput,
   ConvStatus,
   ConversationInfo,
+  ImageAttachment,
   InboundMessage,
   OutboundMessage,
   SessionListItem,
@@ -62,7 +66,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           this.handleReady();
           break;
         case 'send':
-          this.handleSend(msg.convId, msg.msgId, msg.text);
+          this.handleSend(msg.convId, msg.msgId, msg.text, msg.attachments);
           break;
         case 'cancel':
           this.handleCancel(msg.convId);
@@ -122,7 +126,12 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.broadcastConversations();
   }
 
-  private async handleSend(convId: string, msgId: string, text: string) {
+  private async handleSend(
+    convId: string,
+    msgId: string,
+    text: string,
+    attachments?: ImageAttachment[],
+  ) {
     const conv = this.conversations.get(convId);
     if (!conv) return;
 
@@ -136,11 +145,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     conv.pendingQuestion = undefined;
     this.setStatus(conv, 'thinking');
 
+    // Materialize any clipboard images to disk and prepend @path references
+    // so Claude's `@filepath` syntax pulls them into the turn as image inputs.
+    let prompt = text;
+    if (attachments && attachments.length > 0) {
+      try {
+        const refs = await this.materializeAttachments(conv.id, msgId, attachments);
+        if (refs.length > 0) {
+          prompt = `${refs.map((p) => `@${p}`).join('\n')}\n\n${text}`;
+        }
+      } catch (err) {
+        this.post({
+          type: 'error',
+          convId: conv.id,
+          msgId,
+          text: `Could not save pasted image(s): ${(err as Error).message}`,
+        });
+      }
+    }
+
     const onEvent = (evt: ClaudeEvent) => this.routeEvent(conv, msgId, evt);
 
     try {
       await this.client.send({
-        prompt: text,
+        prompt,
         cwd: conv.cwd ?? this.workspaceRoot(),
         sessionId: conv.sessionId,
         signal: conv.abort.signal,
@@ -150,6 +178,30 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.post({ type: 'error', convId: conv.id, msgId, text: (err as Error).message });
       this.setStatus(conv, 'error');
     }
+  }
+
+  /**
+   * Decode each base64 image into `os.tmpdir()/ccplus/<convId>/<msgId>-<n>.<ext>`
+   * and return absolute paths. We don't clean these up — the OS reaps tmpdir.
+   */
+  private async materializeAttachments(
+    convId: string,
+    msgId: string,
+    attachments: ImageAttachment[],
+  ): Promise<string[]> {
+    const dir = path.join(os.tmpdir(), 'ccplus', convId);
+    await fs.promises.mkdir(dir, { recursive: true });
+
+    const written: string[] = [];
+    let i = 0;
+    for (const att of attachments) {
+      const ext = mimeToExt(att.mimeType) || extFromName(att.name) || 'png';
+      const filePath = path.join(dir, `${msgId}-${i}.${ext}`);
+      await fs.promises.writeFile(filePath, Buffer.from(att.base64, 'base64'));
+      written.push(filePath);
+      i++;
+    }
+    return written;
   }
 
   private handleCancel(convId: string) {
@@ -515,5 +567,28 @@ function randomNonce(): string {
 function truncateTitle(text: string, max = 36): string {
   const trimmed = text.replace(/\s+/g, ' ').trim();
   return trimmed.length > max ? trimmed.slice(0, max - 1) + '…' : trimmed;
+}
+
+/** Map a MIME type to a sensible file extension for clipboard image saving. */
+function mimeToExt(mime: string | undefined): string | undefined {
+  if (!mime) return undefined;
+  switch (mime.toLowerCase()) {
+    case 'image/png':  return 'png';
+    case 'image/jpeg':
+    case 'image/jpg':  return 'jpg';
+    case 'image/gif':  return 'gif';
+    case 'image/webp': return 'webp';
+    case 'image/bmp':  return 'bmp';
+    case 'image/svg+xml': return 'svg';
+    default: return undefined;
+  }
+}
+
+/** Extract the file extension from a name, lowercase, no dot. */
+function extFromName(name: string | undefined): string | undefined {
+  if (!name) return undefined;
+  const i = name.lastIndexOf('.');
+  if (i < 0 || i === name.length - 1) return undefined;
+  return name.slice(i + 1).toLowerCase();
 }
 

@@ -99,6 +99,141 @@
     return 'm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
   }
 
+  // ---------- Clipboard image attachments ------------------------------------
+  // Items the user has pasted into the composer but not yet sent.
+  /** @type {Array<{id:string,name:string,mime:string,dataUrl:string,base64:string}>} */
+  let pendingAttachments = [];
+
+  // Restructure composer to allow a chip strip above the [textarea, button] row.
+  const composer = document.getElementById('composer');
+  const composerRow = document.createElement('div');
+  composerRow.className = 'composer-row';
+  while (composer && composer.firstChild) composerRow.appendChild(composer.firstChild);
+  if (composer) composer.appendChild(composerRow);
+  const chipStrip = document.createElement('div');
+  chipStrip.id = 'chip-strip';
+  chipStrip.hidden = true;
+  if (composer) composer.insertBefore(chipStrip, composerRow);
+
+  function addAttachment(file) {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const base64 = dataUrl.includes(',') ? dataUrl.split(',', 2)[1] : '';
+      if (!base64) return;
+      const ext = (file.type && file.type.split('/')[1]) || 'png';
+      const att = {
+        id: 'a-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        name: file.name && file.name !== 'image.png' ? file.name : `pasted-image.${ext}`,
+        mime: file.type || 'image/png',
+        dataUrl,
+        base64,
+      };
+      pendingAttachments.push(att);
+      renderChipStrip();
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function renderChipStrip() {
+    chipStrip.innerHTML = '';
+    if (pendingAttachments.length === 0) {
+      chipStrip.hidden = true;
+      return;
+    }
+    chipStrip.hidden = false;
+    for (const att of pendingAttachments) {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      chip.dataset.id = att.id;
+
+      const thumb = document.createElement('img');
+      thumb.src = att.dataUrl;
+      thumb.alt = att.name;
+      chip.appendChild(thumb);
+
+      const name = document.createElement('span');
+      name.className = 'chip-name';
+      name.textContent = att.name;
+      chip.appendChild(name);
+
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'chip-remove';
+      x.title = 'Remove attachment';
+      x.setAttribute('aria-label', 'Remove attachment');
+      x.textContent = '×';
+      chip.appendChild(x);
+
+      chipStrip.appendChild(chip);
+    }
+  }
+
+  // Paste handler — capture image/* clipboard items into pendingAttachments.
+  input.addEventListener('paste', (e) => {
+    const data = /** @type {ClipboardEvent} */(e).clipboardData;
+    if (!data) return;
+    let captured = false;
+    for (const item of data.items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          captured = true;
+          addAttachment(file);
+        }
+      }
+    }
+    if (captured) e.preventDefault();
+  });
+
+  // Remove-chip click delegation.
+  chipStrip.addEventListener('click', (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    if (!t || !t.classList.contains('chip-remove')) return;
+    const chip = /** @type {HTMLElement | null} */ (t.closest('.chip'));
+    const id = chip?.dataset.id;
+    if (!id) return;
+    pendingAttachments = pendingAttachments.filter((a) => a.id !== id);
+    renderChipStrip();
+  });
+
+  /**
+   * Build a user bubble that may include inline image thumbnails. We use this
+   * when sending; the replay path still uses appendMsg('user', ...) for plain
+   * historical text bubbles.
+   */
+  function appendUserMsg(convId, text, attachments, id) {
+    const container = ensureContainer(convId);
+    const el = document.createElement('div');
+    el.className = 'msg user';
+    if (id) el.dataset.id = id;
+
+    const hasAtt = attachments && attachments.length > 0;
+    if (!hasAtt) {
+      el.textContent = text;
+    } else {
+      if (text) {
+        const tx = document.createElement('div');
+        tx.className = 'msg-text';
+        tx.textContent = text;
+        el.appendChild(tx);
+      }
+      const grid = document.createElement('div');
+      grid.className = 'msg-thumbs';
+      for (const a of attachments) {
+        const img = document.createElement('img');
+        img.src = a.dataUrl;
+        img.alt = a.name;
+        img.title = a.name;
+        grid.appendChild(img);
+      }
+      el.appendChild(grid);
+    }
+    container.appendChild(el);
+    scrollToBottom(container);
+    return el;
+  }
+
   function ensureContainer(convId) {
     let c = messageContainers.get(convId);
     if (c) return c;
@@ -395,16 +530,33 @@
       return;
     }
     const text = input.value.trim();
-    if (!text) return;
+    // Allow sending if either text OR images are present.
+    if (!text && pendingAttachments.length === 0) return;
 
     const id = newId();
-    appendMsg(activeId, 'user', text, id + '-u');
+    // User bubble: render text + inline thumbnails for the pasted images.
+    appendUserMsg(activeId, text, pendingAttachments, id + '-u');
     const bubble = appendMsg(activeId, 'assistant', '', id);
     assistantBubbles.get(activeId)?.set(id, bubble);
     assistantBuffers.get(activeId)?.set(id, '');
 
-    vscode.postMessage({ type: 'send', convId: activeId, msgId: id, text });
+    // Wire-format the attachments (drop dataUrl, keep base64 + meta).
+    const wireAttachments = pendingAttachments.map((a) => ({
+      name: a.name,
+      mimeType: a.mime,
+      base64: a.base64,
+    }));
+
+    vscode.postMessage({
+      type: 'send',
+      convId: activeId,
+      msgId: id,
+      text,
+      attachments: wireAttachments.length > 0 ? wireAttachments : undefined,
+    });
     input.value = '';
+    pendingAttachments = [];
+    renderChipStrip();
     autoResize();
   }
 
