@@ -396,6 +396,12 @@
   }
 
   function appendTool(convId, name, toolInput) {
+    // Structured tools get bespoke rendering instead of raw JSON dumps.
+    if (name === 'TodoWrite' && toolInput && Array.isArray(toolInput.todos)) {
+      appendTodos(convId, toolInput.todos);
+      return;
+    }
+
     const container = ensureContainer(convId);
     const el = document.createElement('div');
     el.className = 'msg tool';
@@ -410,6 +416,74 @@
     body.textContent = preview ?? '';
     el.appendChild(head);
     el.appendChild(body);
+    container.appendChild(el);
+    scrollToBottom(container);
+  }
+
+  /**
+   * Render a TodoWrite tool_use call as a styled checklist.
+   * Each todo: { content, status: 'pending'|'in_progress'|'completed', activeForm? }
+   */
+  function appendTodos(convId, todos) {
+    const container = ensureContainer(convId);
+
+    const el = document.createElement('div');
+    el.className = 'msg todos';
+
+    const head = document.createElement('div');
+    head.className = 'todos-head';
+    const counts = { completed: 0, in_progress: 0, pending: 0 };
+    for (const t of todos) {
+      const s = (t && t.status) || 'pending';
+      counts[s] = (counts[s] || 0) + 1;
+    }
+    const total = todos.length;
+    const parts = [`${counts.completed}/${total} done`];
+    if (counts.in_progress) parts.push(`${counts.in_progress} in progress`);
+    if (counts.pending) parts.push(`${counts.pending} pending`);
+    head.textContent = '📋 Todos · ' + parts.join(' · ');
+    el.appendChild(head);
+
+    const list = document.createElement('ul');
+    list.className = 'todos-list';
+    for (const t of todos) {
+      if (!t || typeof t !== 'object') continue;
+      const status = String(t.status || 'pending');
+      const li = document.createElement('li');
+      li.className = 'todo-item todo-' + status;
+
+      const icon = document.createElement('span');
+      icon.className = 'todo-icon';
+      // Square-ish glyphs render most consistently across OSes.
+      icon.textContent =
+        status === 'completed' ? '✓'
+          : status === 'in_progress' ? '◉'
+          : '○';
+      icon.setAttribute('aria-hidden', 'true');
+      li.appendChild(icon);
+
+      const body = document.createElement('span');
+      body.className = 'todo-body';
+
+      const content = document.createElement('span');
+      content.className = 'todo-content';
+      content.textContent = String(t.content || '');
+      body.appendChild(content);
+
+      // Show "activeForm" (gerund-style label) only for the in-progress item;
+      // otherwise it's redundant with `content`.
+      if (status === 'in_progress' && t.activeForm) {
+        const af = document.createElement('span');
+        af.className = 'todo-active-form';
+        af.textContent = '↳ ' + String(t.activeForm);
+        body.appendChild(af);
+      }
+
+      li.appendChild(body);
+      list.appendChild(li);
+    }
+    el.appendChild(list);
+
     container.appendChild(el);
     scrollToBottom(container);
   }
