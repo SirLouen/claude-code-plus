@@ -1,0 +1,102 @@
+/**
+ * Shared types between extension host and the webview.
+ * Keep this file framework-free — both sides import (effectively) the same shape.
+ */
+
+export type ConvStatus = 'idle' | 'thinking' | 'waiting' | 'done' | 'error';
+
+export interface ConversationInfo {
+  id: string;
+  sessionId?: string;
+  title: string;
+  status: ConvStatus;
+}
+
+export interface AskUserQuestionInput {
+  toolUseId: string;
+  questions: NormalizedQuestion[];
+}
+
+export interface NormalizedQuestion {
+  header?: string;
+  question: string;
+  multiSelect: boolean;
+  options: NormalizedOption[];
+}
+
+export interface NormalizedOption {
+  label: string;
+  description?: string;
+}
+
+export interface AnswerForQuestion {
+  /** Original question text, for echo back to the assistant. */
+  question: string;
+  /** Chosen option label(s); 1 for single-select, ≥1 for multi-select. */
+  selections: string[];
+}
+
+export interface SessionListItem {
+  id: string;
+  title: string;
+  cwd: string;
+  cwdLabel: string;
+  lastActivity: number;
+}
+
+/** A single entry in a replayed session. Mirrors `ReplayEntry` in sessionStore. */
+export interface ReplayEntryWire {
+  role: 'user' | 'assistant';
+  text?: string;
+  toolUse?: { name: string; input: unknown };
+  question?: AskUserQuestionInput;
+  toolResult?: { content: string; isError: boolean };
+  timestamp?: string;
+}
+
+/** Inbound: webview → extension */
+export type InboundMessage =
+  | { type: 'ready' }
+  | { type: 'send'; convId: string; msgId: string; text: string }
+  | { type: 'cancel'; convId: string }
+  | { type: 'new_conversation' }
+  | { type: 'switch_conversation'; convId: string }
+  | { type: 'close_conversation'; convId: string }
+  | { type: 'mark_seen'; convId: string }
+  | { type: 'list_sessions' }
+  | { type: 'open_session'; sessionId: string; title: string; cwd?: string }
+  | { type: 'rename_conversation'; convId: string; title: string }
+  | {
+      type: 'answer';
+      convId: string;
+      toolUseId: string;
+      /** Pre-allocated assistant msgId for the follow-up turn. */
+      msgId: string;
+      answers: AnswerForQuestion[];
+    };
+
+/** Outbound: extension → webview */
+export type OutboundMessage =
+  | { type: 'init'; binary: string; cwd?: string }
+  | { type: 'conversations'; list: ConversationInfo[]; activeId?: string }
+  | { type: 'append'; convId: string; msgId: string; text: string }
+  | { type: 'tool_use'; convId: string; payload: { name: string; input: unknown } }
+  | { type: 'tool_result'; convId: string; payload: { content: string; isError: boolean } }
+  | { type: 'question'; convId: string; payload: AskUserQuestionInput }
+  | { type: 'system'; convId?: string; text: string }
+  | { type: 'error'; convId: string; msgId?: string; text: string }
+  | {
+      type: 'done';
+      convId: string;
+      msgId?: string;
+      payload?: { durationMs?: number; cost?: number; sessionId?: string };
+    }
+  | { type: 'cleared'; convId: string }
+  | { type: 'sessions'; list: SessionListItem[] }
+  | {
+      type: 'replay';
+      convId: string;
+      entries: ReplayEntryWire[];
+      totalCount: number;
+      truncated: boolean;
+    };

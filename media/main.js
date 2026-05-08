@@ -1,0 +1,866 @@
+// @ts-check
+(() => {
+  const vscode = acquireVsCodeApi();
+
+  /** @type {HTMLElement} */ const tabStrip = /** @type {any} */ (document.getElementById('tab-strip'));
+  /** @type {HTMLButtonElement} */ const newTabBtn = /** @type {any} */ (document.getElementById('new-tab'));
+  /** @type {HTMLButtonElement} */ const historyBtn = /** @type {any} */ (document.getElementById('history-btn'));
+  /** @type {HTMLElement} */ const messagesHost = /** @type {any} */ (document.getElementById('messages-host'));
+  /** @type {HTMLTextAreaElement} */ const input = /** @type {any} */ (document.getElementById('input'));
+  /** @type {HTMLButtonElement} */ const sendBtn = /** @type {any} */ (document.getElementById('send'));
+  /** @type {HTMLElement} */ const statusDot = /** @type {any} */ (document.getElementById('status-dot'));
+  /** @type {HTMLElement} */ const statusText = /** @type {any} */ (document.getElementById('status-text'));
+  /** @type {HTMLElement} */ const sessionsPanel = /** @type {any} */ (document.getElementById('sessions-panel'));
+  /** @type {HTMLInputElement} */ const sessionsSearch = /** @type {any} */ (document.getElementById('sessions-search'));
+  /** @type {HTMLButtonElement} */ const sessionsClose = /** @type {any} */ (document.getElementById('sessions-close'));
+  /** @type {HTMLElement} */ const sessionsList = /** @type {any} */ (document.getElementById('sessions-list'));
+  /** @type {HTMLElement} */ const sessionsEmpty = /** @type {any} */ (document.getElementById('sessions-empty'));
+
+  // Per-conversation DOM containers + state.
+  /** @type {Map<string, HTMLElement>} */ const messageContainers = new Map();
+  /** @type {Map<string, Map<string, HTMLElement>>} */ const assistantBubbles = new Map();
+  /** @type {Map<string, Map<string, string>>} */ const assistantBuffers = new Map();
+  /** @type {Map<string, string>} */ const tabStatuses = new Map();
+  /** @type {Map<string, string>} */ const tabTitles = new Map();
+  let activeId = /** @type {string | undefined} */ (undefined);
+
+  // ---------- Markdown -------------------------------------------------------
+  const marked = /** @type {any} */ (window).marked;
+  const hljs = /** @type {any} */ (window).hljs;
+
+  if (marked && typeof marked.use === 'function') {
+    marked.use({
+      breaks: true,
+      gfm: true,
+      renderer: {
+        code(token) {
+          const raw = typeof token === 'object' ? token.text : arguments[0];
+          const lang = typeof token === 'object' ? (token.lang || '') : (arguments[1] || '');
+          const langTrimmed = String(lang).trim().split(/\s+/)[0];
+          const code = String(raw ?? '');
+          let highlighted;
+          let resolvedLang = 'plaintext';
+          try {
+            if (langTrimmed && hljs.getLanguage(langTrimmed)) {
+              resolvedLang = langTrimmed;
+              highlighted = hljs.highlight(code, { language: langTrimmed, ignoreIllegals: true }).value;
+            } else {
+              const auto = hljs.highlightAuto(code);
+              resolvedLang = auto.language || 'plaintext';
+              highlighted = auto.value;
+            }
+          } catch {
+            highlighted = escapeHtml(code);
+          }
+          return (
+            `<div class="code-block" data-lang="${escapeAttr(resolvedLang)}">` +
+              `<div class="code-toolbar">` +
+                `<span class="code-lang">${escapeHtml(resolvedLang)}</span>` +
+                `<button class="copy-btn" type="button" title="Copy">Copy</button>` +
+              `</div>` +
+              `<pre class="hljs"><code class="hljs language-${escapeAttr(resolvedLang)}">${highlighted}</code></pre>` +
+            `</div>`
+          );
+        },
+      },
+    });
+  }
+
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function escapeAttr(s) { return escapeHtml(s).replace(/`/g, '&#96;'); }
+  function renderMarkdown(text) {
+    if (!marked) return escapeHtml(text);
+    try { return marked.parse(text); } catch { return escapeHtml(text); }
+  }
+
+  // ---------- helpers --------------------------------------------------------
+
+  function setStatus(state, text) {
+    statusDot.className = 'dot ' + state;
+    statusText.textContent = text;
+  }
+
+  function setBusy(b) {
+    sendBtn.classList.toggle('busy', b);
+    sendBtn.title = b ? 'Stop' : 'Send (Enter)';
+    sendBtn.textContent = b ? '■' : '▶';
+  }
+
+  function autoResize() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 200) + 'px';
+  }
+
+  function newId() {
+    return 'm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+  }
+
+  function ensureContainer(convId) {
+    let c = messageContainers.get(convId);
+    if (c) return c;
+    c = document.createElement('div');
+    c.className = 'messages';
+    c.dataset.convId = convId;
+    c.hidden = true;
+    messagesHost.appendChild(c);
+    messageContainers.set(convId, c);
+    assistantBubbles.set(convId, new Map());
+    assistantBuffers.set(convId, new Map());
+    return c;
+  }
+
+  function activeContainer() {
+    return activeId ? messageContainers.get(activeId) : undefined;
+  }
+
+  function scrollToBottom(container) {
+    container = container || activeContainer();
+    if (container) container.scrollTop = container.scrollHeight;
+  }
+
+  /**
+   * @param {string} convId
+   * @param {'user'|'assistant'|'system'|'error'|'tool'} kind
+   */
+  function appendMsg(convId, kind, text = '', id) {
+    const container = ensureContainer(convId);
+    const el = document.createElement('div');
+    el.className = 'msg ' + kind;
+    if (id) el.dataset.id = id;
+    if (kind === 'user') el.textContent = text;
+    else if (kind === 'system' || kind === 'error') el.textContent = text;
+    else el.innerHTML = renderMarkdown(text);
+    container.appendChild(el);
+    scrollToBottom(container);
+    return el;
+  }
+
+  function appendTool(convId, name, toolInput) {
+    const container = ensureContainer(convId);
+    const el = document.createElement('div');
+    el.className = 'msg tool';
+    const head = document.createElement('div');
+    head.className = 'tool-head';
+    head.textContent = '🔧 ' + name;
+    const body = document.createElement('pre');
+    body.className = 'tool-body';
+    let preview;
+    try { preview = JSON.stringify(toolInput, null, 2); } catch { preview = String(toolInput); }
+    if (preview && preview.length > 600) preview = preview.slice(0, 600) + '…';
+    body.textContent = preview ?? '';
+    el.appendChild(head);
+    el.appendChild(body);
+    container.appendChild(el);
+    scrollToBottom(container);
+  }
+
+  function appendToolResult(convId, content, isError) {
+    const container = ensureContainer(convId);
+    const el = document.createElement('div');
+    el.className = 'msg tool';
+    if (isError) el.classList.add('tool-error');
+    const head = document.createElement('div');
+    head.className = 'tool-head';
+    head.textContent = isError ? '↳ result (error)' : '↳ result';
+    const body = document.createElement('pre');
+    body.className = 'tool-body';
+    let txt = (content ?? '').toString();
+    if (txt.length > 800) txt = txt.slice(0, 800) + '…';
+    body.textContent = txt;
+    el.appendChild(head);
+    el.appendChild(body);
+    container.appendChild(el);
+    scrollToBottom(container);
+  }
+
+  // ---------- AskUserQuestion card ------------------------------------------
+
+  function appendQuestion(convId, payload) {
+    const container = ensureContainer(convId);
+    const card = document.createElement('div');
+    card.className = 'msg question';
+    card.dataset.toolUseId = payload.toolUseId;
+
+    // Simple = single question that's single-select. Allows instant submit on click.
+    const isSimple = payload.questions.length === 1 && !payload.questions[0].multiSelect;
+    card.dataset.simple = isSimple ? '1' : '0';
+
+    payload.questions.forEach((q, qIdx) => {
+      const block = document.createElement('div');
+      block.className = 'question-block';
+      block.dataset.multiSelect = q.multiSelect ? '1' : '0';
+      block.dataset.questionText = q.question;
+      block.dataset.qIdx = String(qIdx);
+
+      if (q.header) {
+        const h = document.createElement('div');
+        h.className = 'question-header';
+        h.textContent = q.header;
+        block.appendChild(h);
+      }
+      const qt = document.createElement('div');
+      qt.className = 'question-text';
+      qt.textContent = q.question;
+      if (q.multiSelect) {
+        const badge = document.createElement('span');
+        badge.className = 'q-badge';
+        badge.textContent = 'multi-select';
+        qt.appendChild(badge);
+      }
+      block.appendChild(qt);
+
+      const opts = document.createElement('div');
+      opts.className = 'question-options';
+      q.options.forEach((o) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'opt-btn';
+        btn.dataset.qIdx = String(qIdx);
+        btn.dataset.label = o.label;
+        const labelEl = document.createElement('div');
+        labelEl.className = 'opt-label';
+        labelEl.textContent = o.label;
+        btn.appendChild(labelEl);
+        if (o.description) {
+          const d = document.createElement('div');
+          d.className = 'opt-desc';
+          d.textContent = o.description;
+          btn.appendChild(d);
+        }
+        opts.appendChild(btn);
+      });
+      block.appendChild(opts);
+
+      card.appendChild(block);
+    });
+
+    // Card-level submit (shown for any case that isn't simple).
+    if (!isSimple) {
+      const submit = document.createElement('button');
+      submit.type = 'button';
+      submit.className = 'opt-submit';
+      submit.textContent = 'Submit answers';
+      submit.disabled = true;
+      card.appendChild(submit);
+    }
+
+    container.appendChild(card);
+    scrollToBottom(container);
+  }
+
+  /**
+   * Returns true if every block has at least one selected option.
+   */
+  function allBlocksAnswered(card) {
+    const blocks = card.querySelectorAll('.question-block');
+    for (const b of blocks) {
+      if (b.querySelectorAll('.opt-btn.selected').length === 0) return false;
+    }
+    return true;
+  }
+
+  function refreshSubmitState(card) {
+    const submit = card.querySelector(':scope > .opt-submit');
+    if (!submit) return;
+    submit.disabled = !allBlocksAnswered(card);
+  }
+
+  /**
+   * Gather per-question answers from the card.
+   * @returns {Array<{question:string, selections:string[]}>}
+   */
+  function gatherAnswers(card) {
+    const blocks = card.querySelectorAll('.question-block');
+    /** @type {Array<{question:string, selections:string[]}>} */
+    const answers = [];
+    blocks.forEach((block) => {
+      const question = /** @type {HTMLElement} */(block).dataset.questionText || '';
+      const selections = Array.from(block.querySelectorAll('.opt-btn.selected'))
+        .map((b) => /** @type {HTMLElement} */(b).dataset.label || '')
+        .filter(Boolean);
+      answers.push({ question, selections });
+    });
+    return answers;
+  }
+
+  function lockQuestionCard(convId, finalChoices) {
+    const container = ensureContainer(convId);
+    const card = container.querySelector('.msg.question:not(.locked)');
+    if (!card) return;
+    card.classList.add('locked');
+    const btns = card.querySelectorAll('.opt-btn, .opt-submit');
+    btns.forEach((b) => /** @type {HTMLButtonElement} */(b).setAttribute('disabled', 'true'));
+    if (finalChoices && finalChoices.length) {
+      const echo = document.createElement('div');
+      echo.className = 'question-answer';
+      echo.textContent = '→ ' + finalChoices.join(', ');
+      card.appendChild(echo);
+    }
+  }
+
+  // ---------- tabs -----------------------------------------------------------
+
+  function renderTabs(list, newActiveId) {
+    tabStrip.innerHTML = '';
+    tabStatuses.clear();
+    tabTitles.clear();
+    list.forEach((c) => {
+      tabStatuses.set(c.id, c.status);
+      tabTitles.set(c.id, c.title);
+
+      const tab = document.createElement('button');
+      tab.type = 'button';
+      tab.className = 'tab';
+      tab.dataset.convId = c.id;
+      tab.setAttribute('role', 'tab');
+      if (c.id === newActiveId) tab.classList.add('active');
+
+      const dot = document.createElement('span');
+      dot.className = 'tab-dot ' + c.status;
+      dot.title = statusLabel(c.status);
+      tab.appendChild(dot);
+
+      const title = document.createElement('span');
+      title.className = 'tab-title';
+      title.textContent = c.title;
+      title.title = c.title + ' — double-click to rename';
+      tab.appendChild(title);
+
+      const rename = document.createElement('span');
+      rename.className = 'tab-rename';
+      rename.textContent = '✎';
+      rename.title = 'Rename';
+      tab.appendChild(rename);
+
+      const close = document.createElement('span');
+      close.className = 'tab-close';
+      close.textContent = '×';
+      close.title = 'Close';
+      tab.appendChild(close);
+
+      tabStrip.appendChild(tab);
+    });
+
+    // Switch which container is visible.
+    activeId = newActiveId;
+    messageContainers.forEach((el, id) => {
+      el.hidden = id !== newActiveId;
+    });
+
+    // Make sure the active conversation's container exists.
+    if (newActiveId) ensureContainer(newActiveId).hidden = false;
+
+    // Reflect status in the global status bar too.
+    const s = newActiveId ? tabStatuses.get(newActiveId) : undefined;
+    if (s) reflectStatusBar(s);
+    else reflectStatusBar('idle');
+
+    // Compose UX based on active status.
+    const isThinking = s === 'thinking';
+    setBusy(isThinking);
+    input.disabled = false;
+  }
+
+  function statusLabel(s) {
+    switch (s) {
+      case 'thinking': return 'thinking…';
+      case 'waiting':  return 'waiting for your input';
+      case 'done':     return 'done';
+      case 'error':    return 'error';
+      default:         return 'idle';
+    }
+  }
+
+  function reflectStatusBar(s) {
+    setStatus(
+      s === 'thinking' ? 'busy'
+        : s === 'error' ? 'error'
+        : s === 'waiting' ? 'waiting'
+        : 'ok',
+      statusLabel(s),
+    );
+  }
+
+  // ---------- send / answer / cancel -----------------------------------------
+
+  function sendOrCancel() {
+    if (!activeId) return;
+    const status = tabStatuses.get(activeId);
+    if (status === 'thinking') {
+      vscode.postMessage({ type: 'cancel', convId: activeId });
+      return;
+    }
+    const text = input.value.trim();
+    if (!text) return;
+
+    const id = newId();
+    appendMsg(activeId, 'user', text, id + '-u');
+    const bubble = appendMsg(activeId, 'assistant', '', id);
+    assistantBubbles.get(activeId)?.set(id, bubble);
+    assistantBuffers.get(activeId)?.set(id, '');
+
+    vscode.postMessage({ type: 'send', convId: activeId, msgId: id, text });
+    input.value = '';
+    autoResize();
+  }
+
+  sendBtn.addEventListener('click', sendOrCancel);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendOrCancel();
+    }
+  });
+  input.addEventListener('input', autoResize);
+
+  newTabBtn.addEventListener('click', () => {
+    vscode.postMessage({ type: 'new_conversation' });
+  });
+
+  // ---------- Sessions panel ------------------------------------------------
+
+  /** @type {Array<{id:string,title:string,cwd:string,cwdLabel:string,lastActivity:number}>} */
+  let cachedSessions = [];
+
+  function openSessionsPanel() {
+    sessionsPanel.hidden = false;
+    cachedSessions = [];
+    sessionsList.innerHTML = '';
+    sessionsEmpty.hidden = true;
+    const loading = document.createElement('div');
+    loading.className = 'sessions-loading';
+    loading.textContent = 'Loading sessions…';
+    sessionsList.appendChild(loading);
+    sessionsSearch.value = '';
+    setTimeout(() => sessionsSearch.focus(), 0);
+    vscode.postMessage({ type: 'list_sessions' });
+  }
+
+  function closeSessionsPanel() {
+    sessionsPanel.hidden = true;
+  }
+
+  historyBtn.addEventListener('click', openSessionsPanel);
+  sessionsClose.addEventListener('click', closeSessionsPanel);
+  document.addEventListener('keydown', (e) => {
+    if (!sessionsPanel.hidden && e.key === 'Escape') {
+      e.preventDefault();
+      closeSessionsPanel();
+    }
+  });
+
+  sessionsSearch.addEventListener('input', () => renderSessions(cachedSessions));
+
+  sessionsList.addEventListener('click', (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    const row = /** @type {HTMLElement | null} */ (t.closest('.session-row'));
+    if (!row) return;
+    const sessionId = row.dataset.sessionId;
+    const title = row.dataset.title || '';
+    const cwd = row.dataset.cwd || '';
+    if (!sessionId) return;
+    vscode.postMessage({ type: 'open_session', sessionId, title, cwd });
+    closeSessionsPanel();
+  });
+
+  function renderSessions(list) {
+    cachedSessions = list;
+    sessionsList.innerHTML = '';
+    const q = sessionsSearch.value.trim().toLowerCase();
+    const filtered = q
+      ? list.filter((s) =>
+          s.title.toLowerCase().includes(q) ||
+          s.cwdLabel.toLowerCase().includes(q) ||
+          s.cwd.toLowerCase().includes(q),
+        )
+      : list;
+
+    if (filtered.length === 0) {
+      sessionsEmpty.hidden = false;
+      sessionsEmpty.textContent = list.length === 0 ? 'No sessions found.' : 'No matches.';
+      return;
+    }
+    sessionsEmpty.hidden = true;
+
+    const frag = document.createDocumentFragment();
+    filtered.forEach((s) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'session-row';
+      row.dataset.sessionId = s.id;
+      row.dataset.title = s.title;
+      row.dataset.cwd = s.cwd;
+
+      const dot = document.createElement('span');
+      dot.className = 'session-dot';
+      row.appendChild(dot);
+
+      const body = document.createElement('span');
+      body.className = 'session-body';
+
+      const title = document.createElement('div');
+      title.className = 'session-title';
+      title.textContent = s.title;
+      body.appendChild(title);
+
+      const meta = document.createElement('div');
+      meta.className = 'session-meta';
+      const proj = document.createElement('span');
+      proj.className = 'session-proj';
+      proj.textContent = s.cwdLabel;
+      meta.appendChild(proj);
+      const sep = document.createTextNode(' · ');
+      meta.appendChild(sep);
+      const ago = document.createElement('span');
+      ago.className = 'session-ago';
+      ago.textContent = humanAgo(s.lastActivity);
+      meta.appendChild(ago);
+      body.appendChild(meta);
+
+      row.appendChild(body);
+      frag.appendChild(row);
+    });
+    sessionsList.appendChild(frag);
+  }
+
+  function humanAgo(ms) {
+    const diff = Date.now() - ms;
+    const sec = Math.floor(diff / 1000);
+    if (sec < 60) return 'just now';
+    const min = Math.floor(sec / 60);
+    if (min < 60) return min + ' min ago';
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return hr + ' hour' + (hr === 1 ? '' : 's') + ' ago';
+    const day = Math.floor(hr / 24);
+    if (day < 30) return day + ' day' + (day === 1 ? '' : 's') + ' ago';
+    const mo = Math.floor(day / 30);
+    if (mo < 12) return mo + ' month' + (mo === 1 ? '' : 's') + ' ago';
+    const yr = Math.floor(mo / 12);
+    return yr + ' year' + (yr === 1 ? '' : 's') + ' ago';
+  }
+
+  tabStrip.addEventListener('click', (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    const tabEl = /** @type {HTMLElement | null} */ (t.closest('.tab'));
+    if (!tabEl) return;
+    const convId = tabEl.dataset.convId;
+    if (!convId) return;
+    if (t.classList.contains('tab-close')) {
+      e.stopPropagation();
+      vscode.postMessage({ type: 'close_conversation', convId });
+      return;
+    }
+    if (t.classList.contains('tab-rename')) {
+      e.stopPropagation();
+      startRename(tabEl, convId);
+      return;
+    }
+    if (convId !== activeId) {
+      vscode.postMessage({ type: 'switch_conversation', convId });
+    }
+  });
+
+  // Double-click on title also starts rename.
+  tabStrip.addEventListener('dblclick', (e) => {
+    const t = /** @type {HTMLElement} */ (e.target);
+    if (!t.classList.contains('tab-title')) return;
+    const tabEl = /** @type {HTMLElement | null} */ (t.closest('.tab'));
+    const convId = tabEl?.dataset.convId;
+    if (tabEl && convId) startRename(tabEl, convId);
+  });
+
+  /**
+   * Inline-edit a tab's title. Replaces the .tab-title with an <input>,
+   * commits on Enter / blur, cancels on Escape.
+   */
+  function startRename(tabEl, convId) {
+    const titleEl = tabEl.querySelector('.tab-title');
+    if (!titleEl || tabEl.querySelector('.tab-title-input')) return;
+    const orig = titleEl.textContent || '';
+
+    const inputEl = document.createElement('input');
+    inputEl.type = 'text';
+    inputEl.className = 'tab-title-input';
+    inputEl.value = orig;
+    inputEl.maxLength = 80;
+    titleEl.replaceWith(inputEl);
+    inputEl.focus();
+    inputEl.select();
+
+    let done = false;
+    const commit = (newTitle) => {
+      if (done) return;
+      done = true;
+      const replacement = document.createElement('span');
+      replacement.className = 'tab-title';
+      replacement.textContent = newTitle || orig;
+      replacement.title = (newTitle || orig) + ' — double-click to rename';
+      inputEl.replaceWith(replacement);
+      if (newTitle && newTitle !== orig) {
+        vscode.postMessage({ type: 'rename_conversation', convId, title: newTitle });
+      }
+    };
+
+    inputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commit(inputEl.value.trim());
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        commit(orig);
+      }
+    });
+    inputEl.addEventListener('blur', () => commit(inputEl.value.trim()));
+    inputEl.addEventListener('click', (e) => e.stopPropagation());
+  }
+
+  // Delegate clicks for code copy buttons + question option buttons.
+  messagesHost.addEventListener('click', (e) => {
+    const target = /** @type {HTMLElement} */ (e.target);
+    if (!target) return;
+
+    // Copy button
+    if (target.classList.contains('copy-btn')) {
+      const wrap = target.closest('.code-block');
+      if (!wrap) return;
+      const codeEl = wrap.querySelector('pre code');
+      const text = codeEl ? codeEl.textContent || '' : '';
+      navigator.clipboard.writeText(text).then(
+        () => {
+          const orig = target.textContent;
+          target.textContent = 'Copied!';
+          target.classList.add('copied');
+          setTimeout(() => {
+            target.textContent = orig || 'Copy';
+            target.classList.remove('copied');
+          }, 1200);
+        },
+        () => { target.textContent = 'Failed'; setTimeout(() => (target.textContent = 'Copy'), 1200); },
+      );
+      return;
+    }
+
+    // Option button: track selection per-block (radio for single-select,
+    // checkbox for multi-select). Card-level submit is always required, except
+    // for the "simple" single-question single-select shortcut.
+    const optBtn = target.closest('.opt-btn');
+    if (optBtn) {
+      const card = optBtn.closest('.msg.question');
+      const block = optBtn.closest('.question-block');
+      if (!card || !block || card.classList.contains('locked')) return;
+      const multi = block.getAttribute('data-multi-select') === '1';
+      const isSimple = /** @type {HTMLElement} */(card).dataset.simple === '1';
+
+      if (multi) {
+        optBtn.classList.toggle('selected');
+      } else {
+        // Radio: clear siblings within this block, then toggle.
+        const wasSelected = optBtn.classList.contains('selected');
+        block.querySelectorAll('.opt-btn.selected').forEach((b) => b.classList.remove('selected'));
+        if (!wasSelected) optBtn.classList.add('selected');
+      }
+
+      if (isSimple && optBtn.classList.contains('selected')) {
+        // Permission-prompt-style: instant submit.
+        const toolUseId = /** @type {HTMLElement} */(card).dataset.toolUseId || '';
+        submitAnswers(card, toolUseId, gatherAnswers(card));
+        return;
+      }
+      refreshSubmitState(card);
+      return;
+    }
+
+    // Card-level submit: collect all answers and ship.
+    if (target.classList.contains('opt-submit')) {
+      const card = target.closest('.msg.question');
+      if (!card || card.classList.contains('locked')) return;
+      if (!allBlocksAnswered(card)) return;
+      const toolUseId = /** @type {HTMLElement} */(card).dataset.toolUseId || '';
+      submitAnswers(card, toolUseId, gatherAnswers(card));
+    }
+  });
+
+  /**
+   * Lock the card, pre-create an assistant bubble for the follow-up turn, and
+   * post the structured answers back to the extension. The extension uses the
+   * msgId we generate here for streaming the response.
+   */
+  function submitAnswers(card, toolUseId, answers) {
+    if (!activeId) return;
+    const flat = answers.flatMap((a) => a.selections);
+    lockQuestionCard(activeId, flat);
+
+    // Pre-create the assistant bubble for the follow-up turn so streamed
+    // deltas have a target to render into.
+    const msgId = newId();
+    const bubble = appendMsg(activeId, 'assistant', '', msgId);
+    assistantBubbles.get(activeId)?.set(msgId, bubble);
+    assistantBuffers.get(activeId)?.set(msgId, '');
+
+    vscode.postMessage({
+      type: 'answer',
+      convId: activeId,
+      toolUseId,
+      msgId,
+      answers,
+    });
+  }
+
+  // When the user focuses (clicks into) the message area, mark conv seen so the
+  // "done" indicator fades.
+  messagesHost.addEventListener('mousedown', () => {
+    if (activeId) vscode.postMessage({ type: 'mark_seen', convId: activeId });
+  });
+
+  // ---------- inbound --------------------------------------------------------
+
+  window.addEventListener('message', (e) => {
+    const msg = e.data;
+    switch (msg.type) {
+      case 'init':
+        setStatus('ok', 'connected • ' + (msg.binary ?? 'claude'));
+        break;
+
+      case 'conversations':
+        renderTabs(msg.list, msg.activeId);
+        break;
+
+      case 'append': {
+        const buffers = assistantBuffers.get(msg.convId);
+        const bubbles = assistantBubbles.get(msg.convId);
+        const bubble = bubbles?.get(msg.msgId);
+        if (bubble && buffers) {
+          const buf = (buffers.get(msg.msgId) ?? '') + (msg.text ?? '');
+          buffers.set(msg.msgId, buf);
+          bubble.innerHTML = renderMarkdown(buf);
+          if (msg.convId === activeId) scrollToBottom();
+        }
+        break;
+      }
+
+      case 'tool_use':
+        appendTool(msg.convId, msg.payload.name, msg.payload.input);
+        break;
+
+      case 'tool_result':
+        appendToolResult(msg.convId, msg.payload.content, msg.payload.isError);
+        break;
+
+      case 'question':
+        appendQuestion(msg.convId, msg.payload);
+        break;
+
+      case 'system':
+        if (msg.convId) appendMsg(msg.convId, 'system', msg.text ?? '');
+        break;
+
+      case 'error':
+        appendMsg(msg.convId, 'error', msg.text ?? 'Unknown error');
+        break;
+
+      case 'done': {
+        const p = msg.payload ?? {};
+        const bubbles = assistantBubbles.get(msg.convId);
+        const bubble = msg.msgId ? bubbles?.get(msg.msgId) : undefined;
+        if (bubble && (p.durationMs != null || p.cost != null)) {
+          const meta = document.createElement('div');
+          meta.className = 'meta';
+          const parts = [];
+          if (p.durationMs != null) parts.push(Math.round(p.durationMs) + 'ms');
+          if (p.cost != null) parts.push('$' + Number(p.cost).toFixed(4));
+          meta.textContent = parts.join(' • ');
+          bubble.appendChild(meta);
+        }
+        if (msg.msgId) {
+          bubbles?.delete(msg.msgId);
+          assistantBuffers.get(msg.convId)?.delete(msg.msgId);
+        }
+        break;
+      }
+
+      case 'cleared': {
+        const c = messageContainers.get(msg.convId);
+        if (c) c.innerHTML = '';
+        assistantBubbles.get(msg.convId)?.clear();
+        assistantBuffers.get(msg.convId)?.clear();
+        appendMsg(msg.convId, 'system', 'Chat cleared.');
+        break;
+      }
+
+      case 'sessions':
+        renderSessions(msg.list || []);
+        break;
+
+      case 'replay':
+        renderReplay(msg.convId, msg.entries || [], msg.totalCount || 0, !!msg.truncated);
+        break;
+    }
+  });
+
+  /**
+   * Render a batch of historical messages into a freshly opened tab.
+   * Replaces whatever is already in the container (typically empty), then
+   * appends start/end separators so it's clear what's history vs. live.
+   */
+  function renderReplay(convId, entries, totalCount, truncated) {
+    const container = ensureContainer(convId);
+    container.innerHTML = '';
+    assistantBubbles.get(convId)?.clear();
+    assistantBuffers.get(convId)?.clear();
+
+    // Top banner.
+    const banner = document.createElement('div');
+    banner.className = 'msg system replay-sep replay-sep-start';
+    if (entries.length === 0) {
+      banner.textContent = '── No prior messages found in this session ──';
+    } else if (truncated) {
+      banner.textContent =
+        `── Showing last ${entries.length} of ${totalCount} messages — earlier history continues server-side ──`;
+    } else {
+      banner.textContent = `── ${entries.length} historical message${entries.length === 1 ? '' : 's'} ──`;
+    }
+    container.appendChild(banner);
+
+    for (const e of entries) {
+      if (e.role === 'user') {
+        if (e.text) appendMsg(convId, 'user', e.text);
+        if (e.toolResult) appendToolResult(convId, e.toolResult.content, e.toolResult.isError);
+      } else if (e.role === 'assistant') {
+        if (e.text) appendMsg(convId, 'assistant', e.text);
+        if (e.toolUse) appendTool(convId, e.toolUse.name, e.toolUse.input);
+        if (e.question) {
+          appendQuestion(convId, e.question);
+          // Lock the question card — it was already answered in the past.
+          const cards = container.querySelectorAll('.msg.question:not(.locked)');
+          const last = cards[cards.length - 1];
+          if (last) {
+            last.classList.add('locked');
+            last.querySelectorAll('.opt-btn, .opt-submit').forEach((b) => {
+              b.setAttribute('disabled', 'true');
+            });
+          }
+        }
+      }
+    }
+
+    // Bottom separator + helpful hint.
+    if (entries.length > 0) {
+      const tail = document.createElement('div');
+      tail.className = 'msg system replay-sep replay-sep-end';
+      tail.textContent = '── End of history. Continue the conversation below. ──';
+      container.appendChild(tail);
+    }
+
+    scrollToBottom(container);
+  }
+
+  // ---------- bootstrap ------------------------------------------------------
+
+  setStatus('busy', 'connecting…');
+  vscode.postMessage({ type: 'ready' });
+  autoResize();
+})();

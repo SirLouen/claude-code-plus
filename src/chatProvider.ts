@@ -1,0 +1,519 @@
+import * as vscode from 'vscode';
+import { ClaudeClient, ClaudeEvent } from './claudeClient';
+import { listSessions, readSessionForReplay, sessionFilePath } from './sessionStore';
+import { TitleStore } from './titleStore';
+import { normalizeAskUserQuestion } from './messageHelpers';
+import {
+  AnswerForQuestion,
+  AskUserQuestionInput,
+  ConvStatus,
+  ConversationInfo,
+  InboundMessage,
+  OutboundMessage,
+  SessionListItem,
+} from './types';
+
+interface Conversation {
+  id: string;
+  sessionId?: string;
+  /** Auto-derived title from first user message. */
+  title: string;
+  /** User-supplied title; if set, takes precedence over `title`. */
+  customTitle?: string;
+  status: ConvStatus;
+  cwd?: string;
+  createdAt: number;
+  abort?: AbortController;
+  /** Question awaiting an answer (drives the 'waiting' status). */
+  pendingQuestion?: AskUserQuestionInput;
+  /** msgId of the assistant bubble currently being streamed (for done meta). */
+  currentMsgId?: string;
+}
+
+export class ChatViewProvider implements vscode.WebviewViewProvider {
+  public static readonly viewType = 'ccplus.chatView';
+
+  private view?: vscode.WebviewView;
+  private readonly client = new ClaudeClient();
+  private readonly titles: TitleStore;
+
+  private readonly conversations = new Map<string, Conversation>();
+  private order: string[] = [];
+  private activeId?: string;
+
+  constructor(private readonly context: vscode.ExtensionContext) {
+    this.titles = new TitleStore(context.globalState);
+  }
+
+  // ------------------------------------------------------------------ resolve
+
+  resolveWebviewView(webviewView: vscode.WebviewView): void | Thenable<void> {
+    this.view = webviewView;
+
+    webviewView.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'media')],
+    };
+    webviewView.webview.html = this.renderHtml(webviewView.webview);
+
+    webviewView.webview.onDidReceiveMessage((msg: InboundMessage) => {
+      switch (msg.type) {
+        case 'ready':
+          this.handleReady();
+          break;
+        case 'send':
+          this.handleSend(msg.convId, msg.msgId, msg.text);
+          break;
+        case 'cancel':
+          this.handleCancel(msg.convId);
+          break;
+        case 'new_conversation':
+          this.createConversation(true);
+          break;
+        case 'switch_conversation':
+          this.setActive(msg.convId);
+          break;
+        case 'close_conversation':
+          this.closeConversation(msg.convId);
+          break;
+        case 'mark_seen':
+          this.markSeen(msg.convId);
+          break;
+        case 'answer':
+          this.handleAnswer(msg.convId, msg.toolUseId, msg.msgId, msg.answers);
+          break;
+        case 'list_sessions':
+          this.handleListSessions();
+          break;
+        case 'open_session':
+          this.openSession(msg.sessionId, msg.title, msg.cwd);
+          break;
+        case 'rename_conversation':
+          this.handleRename(msg.convId, msg.title);
+          break;
+      }
+    });
+  }
+
+  // ---------------------------------------------------------- title commands
+
+  public clearChat() {
+    if (!this.activeId) return;
+    this.post({ type: 'cleared', convId: this.activeId });
+  }
+
+  public newSession() {
+    this.createConversation(true);
+  }
+
+  // ----------------------------------------------------------- handle:* impls
+
+  private handleReady() {
+    if (this.conversations.size === 0) {
+      this.createConversation(true);
+    }
+    this.post({
+      type: 'init',
+      cwd: this.workspaceRoot(),
+      binary:
+        vscode.workspace.getConfiguration('ccplus').get<string>('claudeBinaryPath') ||
+        'claude (auto)',
+    });
+    this.broadcastConversations();
+  }
+
+  private async handleSend(convId: string, msgId: string, text: string) {
+    const conv = this.conversations.get(convId);
+    if (!conv) return;
+
+    // Auto-title from the first user message.
+    if (conv.title === 'New chat' && text.trim()) {
+      conv.title = truncateTitle(text);
+    }
+    conv.abort?.abort();
+    conv.abort = new AbortController();
+    conv.currentMsgId = msgId;
+    conv.pendingQuestion = undefined;
+    this.setStatus(conv, 'thinking');
+
+    const onEvent = (evt: ClaudeEvent) => this.routeEvent(conv, msgId, evt);
+
+    try {
+      await this.client.send({
+        prompt: text,
+        cwd: conv.cwd ?? this.workspaceRoot(),
+        sessionId: conv.sessionId,
+        signal: conv.abort.signal,
+        onEvent,
+      });
+    } catch (err) {
+      this.post({ type: 'error', convId: conv.id, msgId, text: (err as Error).message });
+      this.setStatus(conv, 'error');
+    }
+  }
+
+  private handleCancel(convId: string) {
+    const conv = this.conversations.get(convId);
+    if (!conv) return;
+    conv.abort?.abort();
+    conv.pendingQuestion = undefined;
+    this.setStatus(conv, 'idle');
+  }
+
+  private handleAnswer(
+    convId: string,
+    _toolUseId: string,
+    msgId: string,
+    answers: AnswerForQuestion[],
+  ) {
+    const conv = this.conversations.get(convId);
+    if (!conv || !conv.pendingQuestion) return;
+
+    // Format the user's choices as a quote-style follow-up message so that the
+    // assistant (when resumed) clearly sees which question got which answer.
+    const lines: string[] = ['[My answers to the questions you asked]'];
+    for (const a of answers) {
+      lines.push('');
+      lines.push(`> ${a.question}`);
+      if (a.selections.length === 1) {
+        lines.push(a.selections[0]);
+      } else if (a.selections.length > 1) {
+        lines.push(a.selections.map((s) => `- ${s}`).join('\n'));
+      } else {
+        lines.push('(no selection)');
+      }
+    }
+    const text = lines.join('\n');
+
+    conv.pendingQuestion = undefined;
+    this.handleSend(conv.id, msgId, text);
+  }
+
+  // -------------------------------------------------- sessions / rename
+
+  private async handleListSessions() {
+    try {
+      // Scope to the current workspace's project dir. If there's no workspace
+      // open, fall through to "all projects" (better than showing nothing).
+      const records = await listSessions({
+        cwd: this.workspaceRoot(),
+        limit: 300,
+      });
+      const list: SessionListItem[] = records.map((r) => ({
+        id: r.id,
+        title: this.titles.get(r.id) ?? r.title,
+        cwd: r.cwd,
+        cwdLabel: r.cwdLabel,
+        lastActivity: r.lastActivity,
+      }));
+      this.post({ type: 'sessions', list });
+    } catch (err) {
+      this.post({ type: 'sessions', list: [] });
+      vscode.window.showWarningMessage(
+        `CC Plus: failed to load session history — ${(err as Error).message}`,
+      );
+    }
+  }
+
+  /**
+   * Open an existing Claude session as a new tab and replay its history into
+   * the UI. The next `send` on this conversation will spawn
+   * `claude --resume <sessionId>` so the assistant picks up the prior
+   * conversation server-side.
+   */
+  private async openSession(sessionId: string, title: string, cwd?: string) {
+    // If we already have a tab pointing at this session, just focus it.
+    for (const c of this.conversations.values()) {
+      if (c.sessionId === sessionId) {
+        this.setActive(c.id);
+        return;
+      }
+    }
+    const conv = this.createConversation(true);
+    conv.sessionId = sessionId;
+    conv.title = this.titles.get(sessionId) ?? title;
+    conv.cwd = cwd ?? this.workspaceRoot();
+    this.broadcastConversations();
+
+    // Resolve the JSONL path. Prefer the cwd we got from the session record
+    // (accurate); fall back to workspace cwd.
+    const filePath = sessionFilePath(conv.cwd ?? '', sessionId);
+
+    try {
+      const replay = await readSessionForReplay(filePath, 200);
+      this.post({
+        type: 'replay',
+        convId: conv.id,
+        entries: replay.entries,
+        totalCount: replay.totalCount,
+        truncated: replay.truncated,
+      });
+    } catch (err) {
+      this.post({
+        type: 'system',
+        convId: conv.id,
+        text: `(Could not replay history: ${(err as Error).message})`,
+      });
+    }
+  }
+
+  private async handleRename(convId: string, rawTitle: string) {
+    const conv = this.conversations.get(convId);
+    if (!conv) return;
+    const trimmed = rawTitle.trim();
+    if (!trimmed) {
+      conv.customTitle = undefined;
+      if (conv.sessionId) await this.titles.clear(conv.sessionId);
+    } else {
+      conv.customTitle = trimmed;
+      if (conv.sessionId) await this.titles.set(conv.sessionId, trimmed);
+    }
+    this.broadcastConversations();
+  }
+
+  // ---------------------------------------------------------- event routing
+
+  private routeEvent(conv: Conversation, msgId: string, evt: ClaudeEvent) {
+    switch (evt.kind) {
+      case 'text':
+        this.post({ type: 'append', convId: conv.id, msgId, text: evt.text });
+        break;
+
+      case 'tool_use': {
+        // Detect AskUserQuestion specially.
+        if (evt.name === 'AskUserQuestion') {
+          const q = normalizeAskUserQuestion(evt.toolUseId, evt.input);
+          if (q) {
+            conv.pendingQuestion = q;
+            this.post({ type: 'question', convId: conv.id, payload: q });
+            this.setStatus(conv, 'waiting');
+            // Don't also render as a generic tool_use card.
+            return;
+          }
+        }
+        this.post({
+          type: 'tool_use',
+          convId: conv.id,
+          payload: { name: evt.name, input: evt.input },
+        });
+        break;
+      }
+
+      case 'tool_result':
+        this.post({
+          type: 'tool_result',
+          convId: conv.id,
+          payload: { content: evt.content, isError: !!evt.isError },
+        });
+        break;
+
+      case 'system':
+        if (evt.subtype === 'init') {
+          const data = evt.data as { session_id?: string; model?: string };
+          if (data.session_id) {
+            conv.sessionId = data.session_id;
+            // Pick up any persisted custom title for this session.
+            const stored = this.titles.get(data.session_id);
+            if (stored) conv.customTitle = stored;
+          }
+          this.post({
+            type: 'system',
+            convId: conv.id,
+            text: `Session: ${data.session_id ?? '(unknown)'} • model: ${data.model ?? '?'}`,
+          });
+          this.broadcastConversations();
+        }
+        break;
+
+      case 'error':
+        this.post({ type: 'error', convId: conv.id, msgId, text: evt.message });
+        this.setStatus(conv, 'error');
+        break;
+
+      case 'done':
+        if (evt.sessionId) conv.sessionId = evt.sessionId;
+        this.post({
+          type: 'done',
+          convId: conv.id,
+          msgId,
+          payload: {
+            durationMs: evt.durationMs,
+            cost: evt.cost,
+            sessionId: evt.sessionId,
+          },
+        });
+        // If the assistant left an unanswered AskUserQuestion, stay 'waiting'.
+        if (conv.pendingQuestion) {
+          this.setStatus(conv, 'waiting');
+        } else {
+          this.setStatus(conv, 'done');
+        }
+        break;
+    }
+  }
+
+  // ----------------------------------------------------------- conv lifecycle
+
+  private createConversation(makeActive: boolean): Conversation {
+    const id = 'c-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+    const conv: Conversation = {
+      id,
+      title: 'New chat',
+      status: 'idle',
+      cwd: this.workspaceRoot(),
+      createdAt: Date.now(),
+    };
+    this.conversations.set(id, conv);
+    this.order.push(id);
+    if (makeActive) this.activeId = id;
+    this.broadcastConversations();
+    return conv;
+  }
+
+  private closeConversation(id: string) {
+    const conv = this.conversations.get(id);
+    if (!conv) return;
+    conv.abort?.abort();
+    this.conversations.delete(id);
+    this.order = this.order.filter((cid) => cid !== id);
+    if (this.activeId === id) {
+      this.activeId = this.order[this.order.length - 1];
+    }
+    if (this.conversations.size === 0) {
+      this.createConversation(true);
+    } else {
+      this.broadcastConversations();
+    }
+  }
+
+  private setActive(id: string) {
+    if (!this.conversations.has(id)) return;
+    this.activeId = id;
+    this.markSeen(id);
+  }
+
+  private markSeen(id: string) {
+    const conv = this.conversations.get(id);
+    if (!conv) return;
+    // 'done' is the "look at me — I have new content" indicator.
+    // Once the user visits the tab, fade it back to idle.
+    if (conv.status === 'done') {
+      this.setStatus(conv, 'idle');
+    } else {
+      this.broadcastConversations();
+    }
+  }
+
+  private setStatus(conv: Conversation, status: ConvStatus) {
+    conv.status = status;
+    this.broadcastConversations();
+  }
+
+  private broadcastConversations() {
+    const list: ConversationInfo[] = this.order
+      .map((id) => this.conversations.get(id))
+      .filter((c): c is Conversation => !!c)
+      .map((c) => ({
+        id: c.id,
+        sessionId: c.sessionId,
+        title: c.customTitle ?? c.title,
+        status: c.status,
+      }));
+    this.post({ type: 'conversations', list, activeId: this.activeId });
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  private workspaceRoot(): string | undefined {
+    return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  }
+
+  private post(msg: OutboundMessage) {
+    this.view?.webview.postMessage(msg);
+  }
+
+  // -------------------------------------------------------------- HTML shell
+
+  private renderHtml(webview: vscode.Webview): string {
+    const nonce = randomNonce();
+    const mediaUri = (file: string) =>
+      webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, 'media', file));
+
+    const cssUri = mediaUri('main.css');
+    const jsUri = mediaUri('main.js');
+    const markedUri = mediaUri('lib/marked.umd.js');
+    const hljsUri = mediaUri('lib/highlight.min.js');
+    const hljsThemeUri = mediaUri('lib/hljs-dark.min.css');
+
+    const csp = [
+      `default-src 'none'`,
+      `style-src ${webview.cspSource} 'unsafe-inline'`,
+      `script-src 'nonce-${nonce}'`,
+      `img-src ${webview.cspSource} data:`,
+      `font-src ${webview.cspSource}`,
+    ].join('; ');
+
+    return /* html */ `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="${csp}" />
+  <link rel="stylesheet" href="${hljsThemeUri}" />
+  <link rel="stylesheet" href="${cssUri}" />
+  <title>Claude Code Plus</title>
+</head>
+<body>
+  <div id="app">
+    <header id="status-bar">
+      <span class="dot" id="status-dot"></span>
+      <span id="status-text">connecting…</span>
+    </header>
+
+    <nav id="tabs" aria-label="Conversations">
+      <div id="tab-strip" role="tablist"></div>
+      <button id="history-btn" type="button" title="Browse past sessions" aria-label="Browse past sessions">⌚</button>
+      <button id="new-tab" type="button" title="New conversation" aria-label="New conversation">+</button>
+    </nav>
+
+    <main id="messages-host" aria-live="polite">
+      <div id="sessions-panel" hidden role="dialog" aria-label="Past sessions">
+        <div id="sessions-head">
+          <input id="sessions-search" type="search" placeholder="Filter past sessions…" autocomplete="off" />
+          <button id="sessions-close" type="button" title="Close" aria-label="Close">×</button>
+        </div>
+        <div id="sessions-list" role="listbox"></div>
+        <div id="sessions-empty" hidden>No sessions found.</div>
+      </div>
+    </main>
+
+    <footer id="composer">
+      <textarea
+        id="input"
+        rows="1"
+        placeholder="Ask Claude anything… (Enter to send, Shift+Enter for newline)"
+        autofocus></textarea>
+      <button id="send" title="Send (Enter)">▶</button>
+    </footer>
+  </div>
+  <script nonce="${nonce}" src="${markedUri}"></script>
+  <script nonce="${nonce}" src="${hljsUri}"></script>
+  <script nonce="${nonce}" src="${jsUri}"></script>
+</body>
+</html>`;
+  }
+}
+
+// =================================================================== helpers
+
+function randomNonce(): string {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+  let out = '';
+  for (let i = 0; i < 32; i++) out += chars.charAt(Math.floor(Math.random() * chars.length));
+  return out;
+}
+
+function truncateTitle(text: string, max = 36): string {
+  const trimmed = text.replace(/\s+/g, ' ').trim();
+  return trimmed.length > max ? trimmed.slice(0, max - 1) + '…' : trimmed;
+}
+

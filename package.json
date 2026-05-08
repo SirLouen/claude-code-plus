@@ -1,0 +1,97 @@
+{
+  "name": "claude-code-plus",
+  "displayName": "Claude Code Plus",
+  "description": "Enhanced Claude Code experience for VS Code — sidebar chat backed by your Claude Code subscription.",
+  "version": "0.0.2",
+  "publisher": "sirlouen",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Chat"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "ccplus-sidebar",
+          "title": "CC Plus",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "ccplus-sidebar": [
+        {
+          "type": "webview",
+          "id": "ccplus.chatView",
+          "name": "CC Plus",
+          "icon": "media/icon.svg",
+          "contextualTitle": "Claude Code Plus"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "ccplus.clearChat",
+        "title": "CC Plus: Clear Chat",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "ccplus.newSession",
+        "title": "CC Plus: New Session",
+        "icon": "$(add)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "ccplus.newSession",
+          "when": "view == ccplus.chatView",
+          "group": "navigation@1"
+        },
+        {
+          "command": "ccplus.clearChat",
+          "when": "view == ccplus.chatView",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Claude Code Plus",
+      "properties": {
+        "ccplus.claudeBinaryPath": {
+          "type": "string",
+          "default": "",
+          "description": "Path to the `claude` CLI binary. Leave empty to auto-detect from PATH."
+        },
+        "ccplus.model": {
+          "type": "string",
+          "default": "",
+          "description": "Optional model override (e.g. `claude-sonnet-4-6`). Leave empty to use Claude Code's default."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "package": "vsce package --allow-missing-repository --allow-star-activation"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.9.1",
+    "typescript": "^5.4.0"
+  },
+  "dependencies": {
+    "@highlightjs/cdn-assets": "^11.11.1",
+    "highlight.js": "^11.11.1",
+    "marked": "^18.0.3"
+  }
+}
