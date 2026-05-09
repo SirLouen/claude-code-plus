@@ -23,6 +23,8 @@ import { renderSessions } from './sessions';
 import { renderReplay } from './replay';
 import { setSlashCommands } from './slash-palette';
 import { setWorkspaceFiles } from './file-palette';
+import { onAccountInfoChanged, onAccountUsageChanged, onModelChanged, onUsageChanged } from './settings-panel';
+import { accountInfoState, accountUsageState, convUsage } from './state';
 import { appendTool, appendToolResult, handlePermissionButtonClick } from './tools';
 import { appendQuestion, handleQuestionClick } from './questions';
 import { scrollToBottom } from './containers';
@@ -80,16 +82,55 @@ window.addEventListener('message', (e: MessageEvent) => {
   switch (msg.type) {
     case 'init':
       state.currentPermissionMode = msg.permissionMode || 'default';
+      state.currentModel = msg.model ?? '';
+      state.currentEffort = msg.effort ?? '';
       setStatus(
         'ok',
         `connected • ${msg.binary ?? 'claude'} • perms: ${state.currentPermissionMode}`,
       );
       syncModeButton();
+      onModelChanged();
       break;
 
     case 'permission_mode':
       state.currentPermissionMode = msg.mode;
       syncModeButton();
+      break;
+
+    case 'model':
+      state.currentModel = msg.model;
+      onModelChanged();
+      break;
+
+    case 'effort':
+      state.currentEffort = msg.effort;
+      onModelChanged();
+      break;
+
+    case 'account_usage':
+      accountUsageState.current = {
+        totalCostUsd: msg.totalCostUsd,
+        totalTurns: msg.totalTurns,
+        totalSessions: msg.totalSessions,
+        byModel: msg.byModel,
+        computedAt: msg.computedAt,
+        stale: msg.stale,
+      };
+      // Loading flips off as soon as a fresh (non-stale) snapshot arrives.
+      if (!msg.stale) accountUsageState.loading = false;
+      onAccountUsageChanged();
+      break;
+
+    case 'account_info':
+      accountInfoState.current = {
+        authMethod: msg.authMethod,
+        planLabel: msg.planLabel,
+        rateLimitLabel: msg.rateLimitLabel,
+        organizationUuid: msg.organizationUuid,
+        manageUrl: msg.manageUrl,
+        claudeCodeVersion: msg.claudeCodeVersion,
+      };
+      onAccountInfoChanged();
       break;
 
     case 'slash_commands':
@@ -150,6 +191,13 @@ window.addEventListener('message', (e: MessageEvent) => {
         meta.textContent = parts.join(' • ');
         bubble.appendChild(meta);
       }
+      // Aggregate per-conversation usage so the settings popup can show totals.
+      const u = convUsage.get(msg.convId) ?? { totalCostUsd: 0, totalDurationMs: 0, turnCount: 0 };
+      if (p.cost != null) u.totalCostUsd += Number(p.cost);
+      if (p.durationMs != null) u.totalDurationMs += Number(p.durationMs);
+      u.turnCount += 1;
+      convUsage.set(msg.convId, u);
+      onUsageChanged();
       if (msg.msgId) {
         bubbles?.delete(msg.msgId);
         assistantBuffers.get(msg.convId)?.delete(msg.msgId);
@@ -162,6 +210,8 @@ window.addEventListener('message', (e: MessageEvent) => {
       if (c) c.innerHTML = '';
       assistantBubbles.get(msg.convId)?.clear();
       assistantBuffers.get(msg.convId)?.clear();
+      convUsage.delete(msg.convId);
+      onUsageChanged();
       appendMsg(msg.convId, 'system', 'Chat cleared.');
       break;
     }

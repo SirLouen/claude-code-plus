@@ -6,6 +6,8 @@ import { ClaudeClient, ClaudeEvent } from './claudeClient';
 import { listSessions, readSessionForReplay, sessionFilePath } from './sessionStore';
 import { TitleStore } from './titleStore';
 import { loadWorkspaceFiles } from './workspaceFiles';
+import { loadAccountUsage, type AccountUsage } from './usageStats';
+import { loadAccountInfo, MANAGE_USAGE_URL } from './accountInfo';
 import { normalizeAskUserQuestion } from './messageHelpers';
 import {
   AnswerForQuestion,
@@ -54,6 +56,17 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
    * avoid re-posting the identical list on every turn's `system/init` event.
    */
   private lastSlashCommandsKey = '';
+
+  /** Cached account-wide usage rollup. ~1-2 s to compute on a heavy user; we
+   *  serve cached results for `USAGE_CACHE_TTL_MS` and recompute in the
+   *  background when stale. */
+  private accountUsage?: AccountUsage;
+  private accountUsageInflight?: Promise<AccountUsage>;
+  private static readonly USAGE_CACHE_TTL_MS = 60_000;
+
+  /** CLI version captured from the first `system/init` event we see. Surfaced
+   *  in the Account section of the settings popup. */
+  private claudeCodeVersion?: string;
 
   private readonly conversations = new Map<string, Conversation>();
   private order: string[] = [];
@@ -136,6 +149,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         case 'set_permission_mode':
           this.handleSetPermissionMode(msg.mode);
           break;
+        case 'set_model':
+          this.handleSetModel(msg.model);
+          break;
+        case 'set_effort':
+          this.handleSetEffort(msg.effort);
+          break;
+        case 'request_account_usage':
+          this.handleRequestAccountUsage();
+          break;
+        case 'open_url':
+          // Restrict to https — we never want to be tricked into launching
+          // a `file://` or `vscode:` URL from webview-supplied input.
+          if (typeof msg.url === 'string' && msg.url.startsWith('https://')) {
+            vscode.env.openExternal(vscode.Uri.parse(msg.url));
+          }
+          break;
         case 'accept_permission':
           this.handleAcceptPermission(msg.convId, msg.msgId);
           break;
@@ -169,11 +198,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       cwd: this.workspaceRoot(),
       binary: cfg.get<string>('claudeBinaryPath') || 'claude (auto)',
       permissionMode: cfg.get<string>('permissionMode') ?? 'acceptEdits',
+      model: cfg.get<string>('model') ?? '',
+      effort: cfg.get<string>('effort') ?? '',
     });
     this.broadcastConversations();
     // Kick off the workspace-files load asynchronously — the @-mention palette
     // becomes useful as soon as this resolves (~tens of ms for typical repos).
     this.broadcastWorkspaceFiles();
+    // Account info from local credentials — fast file read, no API call.
+    this.broadcastAccountInfo();
   }
 
   /**
@@ -411,6 +444,113 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   }
 
   /**
+   * Persist the model choice globally and notify the webview. Empty string
+   * means "let the CLI use its default" — we store it as `''` rather than
+   * `undefined` because VSCode's settings layer treats empty string as a real
+   * value while `undefined` would re-inherit any defaults defined elsewhere.
+   */
+  private async handleSetModel(model: string) {
+    const trimmed = (model ?? '').trim();
+    await vscode.workspace
+      .getConfiguration('ccplus')
+      .update('model', trimmed, vscode.ConfigurationTarget.Global);
+    this.post({ type: 'model', model: trimmed });
+  }
+
+  /**
+   * Persist the effort level globally and notify the webview. Empty string =
+   * "let CLI use its default". Valid values mirror the CLI's `--effort` flag.
+   */
+  private async handleSetEffort(effort: string) {
+    const valid = new Set(['', 'low', 'medium', 'high', 'xhigh', 'max']);
+    const trimmed = (effort ?? '').trim();
+    if (!valid.has(trimmed)) return;
+    await vscode.workspace
+      .getConfiguration('ccplus')
+      .update('effort', trimmed, vscode.ConfigurationTarget.Global);
+    this.post({ type: 'effort', effort: trimmed });
+  }
+
+  /**
+   * Serve cached usage immediately if fresh; otherwise post the stale snapshot
+   * (so the popup has *something* to show right away) and recompute in the
+   * background, posting again when done. The recompute is single-flight via
+   * `accountUsageInflight`.
+   */
+  private handleRequestAccountUsage(): void {
+    const now = Date.now();
+    const cache = this.accountUsage;
+    const fresh =
+      cache && now - cache.computedAt < ChatViewProvider.USAGE_CACHE_TTL_MS;
+
+    if (cache) {
+      this.broadcastAccountUsage(cache, !fresh);
+    }
+    if (fresh) return;
+
+    if (!this.accountUsageInflight) {
+      this.accountUsageInflight = loadAccountUsage();
+      this.accountUsageInflight
+        .then((u) => {
+          this.accountUsage = u;
+          this.broadcastAccountUsage(u, false);
+        })
+        .catch(() => {
+          /* swallow — keep last cache */
+        })
+        .finally(() => {
+          this.accountUsageInflight = undefined;
+        });
+    }
+  }
+
+  /**
+   * Read account info from `~/.claude/.credentials.json` and ship to the
+   * webview for the Account section of the settings popup. Called once on
+   * `ready` and again the first time we see a `claude_code_version` in a
+   * `system/init` event (so the version line populates without waiting for
+   * the user to send a turn).
+   */
+  private async broadcastAccountInfo(): Promise<void> {
+    try {
+      const info = await loadAccountInfo();
+      this.post({
+        type: 'account_info',
+        authMethod: info.authMethod,
+        planLabel: info.planLabel,
+        rateLimitLabel: info.rateLimitLabel,
+        organizationUuid: info.organizationUuid,
+        manageUrl: MANAGE_USAGE_URL,
+        claudeCodeVersion: this.claudeCodeVersion,
+      });
+    } catch {
+      /* swallow — popup will just lack the Account section */
+    }
+  }
+
+  private broadcastAccountUsage(u: AccountUsage, stale: boolean): void {
+    // Filter `<synthetic>` and other zero-cost noise from the per-model list,
+    // but keep them counted in totals so nothing silently disappears.
+    const byModel = u.byModel
+      .filter((m) => m.model !== '<synthetic>' && m.turnCount > 0)
+      .map((m) => ({
+        model: m.model,
+        estimatedCostUsd: m.estimatedCostUsd,
+        turnCount: m.turnCount,
+        outputTokens: m.outputTokens,
+      }));
+    this.post({
+      type: 'account_usage',
+      totalCostUsd: u.totalCostUsd,
+      totalTurns: u.totalTurns,
+      totalSessions: u.totalSessions,
+      byModel,
+      computedAt: u.computedAt,
+      stale,
+    });
+  }
+
+  /**
    * "Accept" on a permission-denied card. Retries the last user prompt with
    * a one-shot `bypassPermissions` override so Claude can re-attempt the
    * blocked tool call. The override is consumed on the next send.
@@ -468,6 +608,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             session_id?: string;
             model?: string;
             slash_commands?: string[];
+            claude_code_version?: string;
           };
           if (data.session_id) {
             conv.sessionId = data.session_id;
@@ -479,6 +620,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           // can offer skill-contributed commands too (not just the built-ins).
           if (Array.isArray(data.slash_commands) && data.slash_commands.length > 0) {
             this.broadcastSlashCommands(data.slash_commands);
+          }
+          // First time we see the CLI version, surface it in account info.
+          if (data.claude_code_version && !this.claudeCodeVersion) {
+            this.claudeCodeVersion = data.claude_code_version;
+            this.broadcastAccountInfo();
           }
           this.post({
             type: 'system',
@@ -648,6 +794,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
     <nav id="tabs" aria-label="Conversations">
       <div id="tab-strip" role="tablist"></div>
+      <button id="settings-btn" type="button" title="Model and usage" aria-label="Model and usage">⚙</button>
       <button id="history-btn" type="button" title="Browse past sessions" aria-label="Browse past sessions">⌚</button>
       <button id="new-tab" type="button" title="New conversation" aria-label="New conversation">+</button>
     </nav>

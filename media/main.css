@@ -133,7 +133,8 @@ body {
 .tab-close:hover { background: var(--vscode-toolbar-hoverBackground); opacity: 1; }
 
 #new-tab,
-#history-btn {
+#history-btn,
+#settings-btn {
   flex: 0 0 auto;
   width: 28px;
   border: 0;
@@ -145,7 +146,167 @@ body {
 }
 #new-tab { font-size: 16px; }
 #new-tab:hover,
-#history-btn:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-foreground); }
+#history-btn:hover,
+#settings-btn:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-foreground); }
+
+/* ---------- Settings popup ---------- */
+#settings-popup {
+  position: fixed;
+  z-index: 200;
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  padding: 0;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  max-height: 70vh;
+  overflow-y: auto;
+}
+#settings-popup[hidden] { display: none; }
+
+.settings-section {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+.settings-section:last-child { border-bottom: 0; }
+.settings-section-head {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted-fg);
+  margin-bottom: 6px;
+}
+.settings-current {
+  font-size: 12px;
+  color: var(--vscode-foreground);
+  margin-bottom: 8px;
+  padding: 4px 8px;
+  background: var(--code-bg);
+  border-radius: 3px;
+}
+
+.settings-model-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  padding: 6px 8px;
+  cursor: pointer;
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+}
+.settings-model-row:hover { background: var(--vscode-list-hoverBackground); }
+.settings-model-row.active {
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground));
+}
+
+.settings-radio {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  margin-top: 3px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted-fg);
+  position: relative;
+}
+.settings-radio.on {
+  border-color: var(--vscode-focusBorder, var(--vscode-charts-blue, #2196f3));
+}
+.settings-radio.on::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 50%;
+  background: var(--vscode-focusBorder, var(--vscode-charts-blue, #2196f3));
+}
+
+.settings-model-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.settings-model-name { font-size: 12px; font-weight: 500; }
+.settings-model-hint { font-size: 11px; color: var(--muted-fg); line-height: 1.35; }
+.settings-model-row.active .settings-model-hint { color: inherit; opacity: 0.85; }
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.settings-row-disabled {
+  opacity: 0.6;
+  cursor: help;
+}
+.settings-row-label { color: var(--vscode-foreground); }
+
+.settings-stat {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--muted-fg);
+}
+.settings-stat-value {
+  font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+  color: var(--vscode-foreground);
+}
+.settings-stat-loading {
+  color: var(--muted-fg);
+  font-style: italic;
+}
+.settings-stat-sep {
+  margin-top: 8px;
+  margin-bottom: 4px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-fg);
+}
+.settings-model-stat {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+  align-items: baseline;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+.settings-model-stat-name {
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-model-stat-meta {
+  color: var(--muted-fg);
+  font-size: 10.5px;
+}
+.settings-stat-foot {
+  margin-top: 6px;
+  padding: 0 8px;
+  font-size: 10.5px;
+  color: var(--muted-fg);
+  font-style: italic;
+}
+
+/* "Manage usage on claude.ai →" link inside settings sections. */
+.settings-link {
+  display: block;
+  margin-top: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--vscode-textLink-foreground);
+  text-decoration: none;
+  border-top: 1px dashed var(--vscode-panel-border);
+}
+.settings-link:hover {
+  text-decoration: underline;
+}
 
 /* ---------- Tab rename pencil + inline input ---------- */
 .tab-rename {

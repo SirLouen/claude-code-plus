@@ -74,6 +74,20 @@
           "default": "",
           "description": "Optional model override (e.g. `claude-sonnet-4-6`). Leave empty to use Claude Code's default."
         },
+        "ccplus.effort": {
+          "type": "string",
+          "enum": ["", "low", "medium", "high", "xhigh", "max"],
+          "enumDescriptions": [
+            "Use the CLI's default effort.",
+            "Low — fastest, cheapest, least reasoning.",
+            "Medium — balanced.",
+            "High — more reasoning.",
+            "Extra high — deeper analysis.",
+            "Maximum — highest reasoning, slowest, most expensive."
+          ],
+          "default": "",
+          "description": "Maps to `claude --effort`. Higher levels spend more tokens on reasoning per turn."
+        },
         "ccplus.permissionMode": {
           "type": "string",
           "enum": [

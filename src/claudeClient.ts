@@ -45,6 +45,7 @@ export class ClaudeClient {
     const binary = this.resolveBinary();
     const cfg = vscode.workspace.getConfiguration('ccplus');
     const model = cfg.get<string>('model') ?? '';
+    const effort = cfg.get<string>('effort') ?? '';
     const permissionMode =
       opts.permissionModeOverride ?? cfg.get<string>('permissionMode') ?? 'default';
 
@@ -59,6 +60,10 @@ export class ClaudeClient {
 
     if (model.trim()) {
       args.push('--model', model.trim());
+    }
+    // Effort: low | medium | high | xhigh | max. Empty string = CLI default.
+    if (effort.trim()) {
+      args.push('--effort', effort.trim());
     }
     // 'default' is the CLI's own default; only pass the flag when we override.
     if (permissionMode && permissionMode !== 'default') {

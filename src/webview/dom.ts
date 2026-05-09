@@ -13,6 +13,7 @@ function $<T extends HTMLElement = HTMLElement>(id: string): T {
 export const tabStrip       = $('tab-strip');
 export const newTabBtn      = $<HTMLButtonElement>('new-tab');
 export const historyBtn     = $<HTMLButtonElement>('history-btn');
+export const settingsBtn    = $<HTMLButtonElement>('settings-btn');
 export const messagesHost   = $('messages-host');
 export const input          = $<HTMLTextAreaElement>('input');
 export const sendBtn        = $<HTMLButtonElement>('send');

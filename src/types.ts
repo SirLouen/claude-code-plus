@@ -88,6 +88,10 @@ export type InboundMessage =
   | { type: 'rename_conversation'; convId: string; title: string }
   | { type: 'open_settings'; section?: string }
   | { type: 'set_permission_mode'; mode: string }
+  | { type: 'set_model'; model: string }
+  | { type: 'set_effort'; effort: string }
+  | { type: 'request_account_usage' }
+  | { type: 'open_url'; url: string }
   | {
       type: 'accept_permission';
       convId: string;
@@ -106,7 +110,34 @@ export type InboundMessage =
 
 /** Outbound: extension → webview */
 export type OutboundMessage =
-  | { type: 'init'; binary: string; cwd?: string; permissionMode?: string }
+  | {
+      type: 'init';
+      binary: string;
+      cwd?: string;
+      permissionMode?: string;
+      model?: string;
+      effort?: string;
+    }
+  | { type: 'model'; model: string }
+  | { type: 'effort'; effort: string }
+  | {
+      type: 'account_usage';
+      totalCostUsd: number;
+      totalTurns: number;
+      totalSessions: number;
+      byModel: Array<{ model: string; estimatedCostUsd: number; turnCount: number; outputTokens: number }>;
+      computedAt: number;
+      stale: boolean;
+    }
+  | {
+      type: 'account_info';
+      authMethod: string;
+      planLabel?: string;
+      rateLimitLabel?: string;
+      organizationUuid?: string;
+      manageUrl: string;
+      claudeCodeVersion?: string;
+    }
   | { type: 'conversations'; list: ConversationInfo[]; activeId?: string }
   | { type: 'append'; convId: string; msgId: string; text: string }
   | { type: 'tool_use'; convId: string; payload: { name: string; input: unknown } }
