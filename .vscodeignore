@@ -6,6 +6,8 @@ tests/**
 **/*.map
 .gitignore
 .npmrc
+pnpm-lock.yaml
+package-lock.json
 tsconfig.json
 tsconfig.webview.json
 vitest.config.ts
