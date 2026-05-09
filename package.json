@@ -76,7 +76,12 @@
         },
         "ccplus.permissionMode": {
           "type": "string",
-          "enum": ["default", "acceptEdits", "bypassPermissions", "plan"],
+          "enum": [
+            "default",
+            "acceptEdits",
+            "bypassPermissions",
+            "plan"
+          ],
           "enumDescriptions": [
             "Ask for permission per tool use — fails in --print mode and is the source of 'Claude requested permissions' errors.",
             "Auto-approve Edit / Write / MultiEdit; still ask for Bash and other tools. Recommended default.",
@@ -101,6 +106,7 @@
     "package": "pnpm run compile && vsce package --allow-missing-repository --allow-star-activation"
   },
   "devDependencies": {
+    "@types/diff": "^8.0.0",
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^3.9.1",
@@ -112,6 +118,7 @@
   "packageManager": "pnpm@9.15.0",
   "dependencies": {
     "@highlightjs/cdn-assets": "^11.11.1",
+    "diff": "^9.0.0",
     "highlight.js": "^11.11.1",
     "marked": "^18.0.3"
   }

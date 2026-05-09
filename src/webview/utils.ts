@@ -80,6 +80,39 @@ export function buildPermissionHint(currentMode: string, action: string): string
   return 'Switch to "Bypass all" to auto-approve every tool, or use Accept below to allow this one turn.';
 }
 
+/**
+ * Cosmetic path label for diff card headers — keeps just the last few path
+ * segments when the path is very long, so the header stays readable. The full
+ * path always lives in `title=` for hover.
+ *
+ * Examples:
+ *   /home/me/proj/src/foo.ts          (≤ 60 chars) → unchanged
+ *   /home/me/very/deep/.../file.conf  (> 60 chars) → "…/last/two/segments/file.conf"
+ */
+export function shortenPathForLabel(p: string, max = 60): string {
+  if (!p) return '';
+  if (p.length <= max) return p;
+  const segs = p.split('/').filter(Boolean);
+  // Walk from the tail, accumulating segments until adding one would exceed
+  // the cap. This handles all cases — short paths, deep paths, single
+  // overflowing segment — without an early-return shortcut that could skip
+  // the cap.
+  const tail: string[] = [];
+  let len = 1; // for the leading "…/"
+  for (let i = segs.length - 1; i >= 0; i--) {
+    const seg = segs[i];
+    const addLen = seg.length + (tail.length === 0 ? 0 : 1); // +1 for "/"
+    if (len + addLen > max) break;
+    tail.unshift(seg);
+    len += addLen;
+  }
+  if (tail.length === 0) {
+    // Even the basename is longer than `max` — straight tail truncation.
+    return '…' + p.slice(-(max - 1));
+  }
+  return '…/' + tail.join('/');
+}
+
 export function statusLabel(s: string | undefined): string {
   switch (s) {
     case 'thinking': return 'thinking…';

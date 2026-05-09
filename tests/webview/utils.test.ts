@@ -7,6 +7,7 @@ import {
   isPermissionDenial,
   newId,
   parsePermissionDenial,
+  shortenPathForLabel,
   statusLabel,
 } from '../../src/webview/utils';
 
@@ -111,6 +112,37 @@ describe('buildPermissionHint', () => {
   });
   it('warns about plan mode', () => {
     expect(buildPermissionHint('plan', 'anything')).toMatch(/Plan mode is active/);
+  });
+});
+
+describe('shortenPathForLabel', () => {
+  it('passes through paths under the limit', () => {
+    expect(shortenPathForLabel('/home/me/foo.ts')).toBe('/home/me/foo.ts');
+  });
+
+  it('returns empty for empty input', () => {
+    expect(shortenPathForLabel('')).toBe('');
+  });
+
+  it('keeps the basename when the path is long', () => {
+    const long = '/home/mcamargo/vozitel/crm/docker/asterisk/etc/extensions.conf';
+    const out = shortenPathForLabel(long);
+    expect(out.startsWith('…/')).toBe(true);
+    expect(out.endsWith('/extensions.conf')).toBe(true);
+    expect(out.length).toBeLessThanOrEqual(60);
+  });
+
+  it('respects a custom max', () => {
+    const long = '/a/b/c/d/e/f/g/h/i/j.ts';
+    const out = shortenPathForLabel(long, 12);
+    expect(out.length).toBeLessThanOrEqual(12);
+    expect(out.endsWith('/j.ts')).toBe(true);
+  });
+
+  it('falls back to a tail truncation when the basename itself overflows', () => {
+    const out = shortenPathForLabel('a-very-long-single-segment-with-no-slashes.txt', 20);
+    expect(out.startsWith('…')).toBe(true);
+    expect(out.length).toBeLessThanOrEqual(20);
   });
 });
 

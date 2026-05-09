@@ -312,6 +312,15 @@ body {
   line-height: 1.5;
   font-size: 13px;
   border: 1px solid transparent;
+  /*
+   * IMPORTANT: every .msg lives inside #messages, which is `display: flex;
+   * flex-direction: column;`. Without `flex-shrink: 0`, flex items default to
+   * shrinking when the column runs out of vertical room — combined with
+   * `overflow: hidden` on diff cards (or any other tall card), the content
+   * gets visibly clipped to 1–2 lines. Pin shrink to 0 so the container
+   * scrolls instead of squashing children.
+   */
+  flex-shrink: 0;
 }
 
 /* User bubble — keeps it visually distinct, plain text. */
@@ -666,6 +675,111 @@ body {
 #send.busy {
   background: var(--vscode-errorForeground, #c62828);
   color: var(--vscode-button-foreground);
+}
+
+/* ---------- Edit / Write / MultiEdit diff card ---------- */
+.msg.diff-card {
+  align-self: stretch;
+  max-width: 100%;
+  background: var(--vscode-editor-background, var(--code-bg));
+  border: 1px solid var(--code-border);
+  border-left: 3px solid var(--vscode-charts-purple, #b388ff);
+  border-radius: var(--radius);
+  padding: 0;
+  overflow: hidden;
+}
+.diff-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--vscode-editorWidget-background, rgba(127, 127, 127, 0.06));
+  border-bottom: 1px solid var(--code-border);
+  font-size: 11.5px;
+  min-width: 0;
+}
+.diff-icon {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--vscode-charts-purple, #b388ff);
+}
+.diff-label {
+  flex: 0 0 auto;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--vscode-foreground);
+  font-size: 10.5px;
+}
+.diff-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--muted-fg);
+  font-family: var(--vscode-editor-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.diff-body {
+  font-family: var(--vscode-editor-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+  background: var(--vscode-editor-background, var(--code-bg));
+}
+.diff-block + .diff-edit-sep,
+.diff-edit-sep {
+  padding: 4px 10px;
+  background: var(--vscode-editorWidget-background, rgba(127, 127, 127, 0.06));
+  border-top: 1px solid var(--code-border);
+  border-bottom: 1px solid var(--code-border);
+  color: var(--muted-fg);
+  font-size: 10.5px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  font-family: var(--vscode-font-family);
+}
+.diff-block:first-child .diff-edit-sep:first-child { border-top: 0; }
+
+.diff-line {
+  display: flex;
+  gap: 6px;
+  padding: 0 10px;
+  white-space: pre;
+}
+.diff-sign {
+  flex: 0 0 auto;
+  width: 10px;
+  text-align: center;
+  user-select: none;
+  color: var(--muted-fg);
+  opacity: 0.7;
+}
+.diff-content {
+  flex: 1 1 auto;
+  white-space: pre;
+}
+
+/* Per-kind backgrounds — VSCode-themed when available, fallbacks otherwise. */
+.diff-line.diff-add {
+  background: var(--vscode-diffEditor-insertedTextBackground, rgba(76, 175, 80, 0.12));
+}
+.diff-line.diff-add .diff-sign { color: var(--vscode-charts-green, #4caf50); }
+.diff-line.diff-del {
+  background: var(--vscode-diffEditor-removedTextBackground, rgba(244, 67, 54, 0.12));
+}
+.diff-line.diff-del .diff-sign { color: var(--vscode-errorForeground, #f44336); }
+.diff-line.diff-eq { color: var(--muted-fg); }
+
+.diff-line.diff-more {
+  padding: 4px 10px 6px;
+  font-style: italic;
+  color: var(--muted-fg);
+  font-size: 11px;
+  text-align: center;
+  background: transparent;
 }
 
 /* ---------- TodoWrite checklist ---------- */

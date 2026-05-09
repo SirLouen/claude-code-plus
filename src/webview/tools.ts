@@ -12,6 +12,7 @@ import {
   newId,
   parsePermissionDenial,
 } from './utils';
+import { appendEditCard, appendMultiEditCard, appendWriteCard } from './diff-render';
 
 // ---------- Generic tool_use ------------------------------------------------
 
@@ -20,6 +21,18 @@ export function appendTool(convId: string, name: string, toolInput: unknown): vo
   if (name === 'TodoWrite' && toolInput && typeof toolInput === 'object'
       && Array.isArray((toolInput as any).todos)) {
     appendTodos(convId, (toolInput as any).todos);
+    return;
+  }
+  if (name === 'Edit') {
+    appendEditCard(convId, toolInput);
+    return;
+  }
+  if (name === 'Write') {
+    appendWriteCard(convId, toolInput);
+    return;
+  }
+  if (name === 'MultiEdit') {
+    appendMultiEditCard(convId, toolInput);
     return;
   }
 
