@@ -36,12 +36,3 @@ Then in VS Code:
 |---|---|---|
 | `ccplus.claudeBinaryPath` | _(empty → PATH)_ | Absolute path to a specific `claude` binary |
 | `ccplus.model` | _(empty → CLI default)_ | e.g. `claude-sonnet-4-6`, `claude-opus-4-7` |
-
-## Roadmap (what's next)
-
-This is intentionally minimal. Likely follow-ups:
-
-- Inline diff rendering for `Edit`/`Write` tool calls
-- Permission prompt UI (instead of relying on CLI's default-allow modes)
-- Session list / resume picker
-- Markdown rendering in assistant bubbles

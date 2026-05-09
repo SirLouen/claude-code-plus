@@ -4,6 +4,7 @@
 import type { AskUserQuestionInput } from '../types';
 import { post } from './bridge';
 import { appendMsg, ensureContainer, scrollToBottom } from './containers';
+import { renderMarkdownInline } from './markdown';
 import { state, assistantBubbles, assistantBuffers } from './state';
 import { newId } from './utils';
 
@@ -32,7 +33,9 @@ export function appendQuestion(convId: string, payload: AskUserQuestionInput): v
     }
     const qt = document.createElement('div');
     qt.className = 'question-text';
-    qt.textContent = q.question;
+    // Render the question prose as inline markdown — Claude often uses
+    // `code` and **bold** in question wording.
+    qt.innerHTML = renderMarkdownInline(q.question);
     if (q.multiSelect) {
       const badge = document.createElement('span');
       badge.className = 'q-badge';
@@ -48,15 +51,18 @@ export function appendQuestion(convId: string, payload: AskUserQuestionInput): v
       btn.type = 'button';
       btn.className = 'opt-btn';
       btn.dataset.qIdx = String(qIdx);
+      // Important: keep `data-label` as the *raw* option text — that's what
+      // gets shipped back to Claude as the answer. Only the visible label /
+      // description get rich-rendered.
       btn.dataset.label = o.label;
       const labelEl = document.createElement('div');
       labelEl.className = 'opt-label';
-      labelEl.textContent = o.label;
+      labelEl.innerHTML = renderMarkdownInline(o.label);
       btn.appendChild(labelEl);
       if (o.description) {
         const d = document.createElement('div');
         d.className = 'opt-desc';
-        d.textContent = o.description;
+        d.innerHTML = renderMarkdownInline(o.description);
         btn.appendChild(d);
       }
       opts.appendChild(btn);

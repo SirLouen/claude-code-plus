@@ -439,6 +439,7 @@ body {
 }
 .msg.assistant a:hover { text-decoration: underline; }
 
+/* ---------- Lists ---------- */
 .msg.assistant ul,
 .msg.assistant ol {
   margin: 0.5em 0;
@@ -446,39 +447,83 @@ body {
 }
 .msg.assistant li { margin: 0.2em 0; }
 .msg.assistant li > p { margin: 0.2em 0; }
-
-.msg.assistant blockquote {
-  margin: 0.6em 0;
-  padding: 4px 12px;
-  border-left: 3px solid var(--vscode-charts-blue, #2196f3);
-  color: var(--muted-fg);
-  background: var(--vscode-textBlockQuote-background, transparent);
+/* Tighten nested lists so they don't look double-spaced. */
+.msg.assistant li > ul,
+.msg.assistant li > ol {
+  margin: 0.15em 0 0.15em 0;
 }
 
+/* GFM task lists: marked emits `<li><input type="checkbox" disabled> …`.
+   We hide the bullet on those rows and tweak the checkbox so it looks like
+   a subtle in-text affordance rather than a form control. */
+.msg.assistant li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.2em;
+}
+.msg.assistant input[type="checkbox"] {
+  appearance: auto;
+  margin-right: 6px;
+  margin-left: 0;
+  cursor: default;
+  vertical-align: -1px;
+  /* Soft border in dark themes; otherwise lets the OS render. */
+  accent-color: var(--vscode-charts-blue, #2196f3);
+}
+
+/* ---------- Blockquote ---------- */
+.msg.assistant blockquote {
+  margin: 0.7em 0;
+  padding: 6px 12px;
+  border-left: 4px solid var(--vscode-charts-blue, #2196f3);
+  color: var(--vscode-foreground);
+  background: var(--vscode-textBlockQuote-background, rgba(127, 127, 127, 0.08));
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+.msg.assistant blockquote > :first-child { margin-top: 0; }
+.msg.assistant blockquote > :last-child  { margin-bottom: 0; }
+
+/* ---------- Horizontal rule ---------- */
 .msg.assistant hr {
   border: 0;
   border-top: 1px solid var(--vscode-panel-border);
   margin: 1em 0;
 }
 
+/* ---------- Tables ---------- */
 .msg.assistant table {
   border-collapse: collapse;
-  margin: 0.6em 0;
+  margin: 0.7em 0;
   font-size: 0.95em;
   width: 100%;
+  /* Keep wide tables from breaking the bubble layout. */
+  display: block;
+  overflow-x: auto;
+  max-width: 100%;
 }
 .msg.assistant th,
 .msg.assistant td {
   border: 1px solid var(--vscode-panel-border);
-  padding: 4px 8px;
+  padding: 5px 9px;
   text-align: left;
+  vertical-align: top;
 }
 .msg.assistant th {
-  background: var(--vscode-editorWidget-background);
+  background: var(--vscode-editorWidget-background, rgba(127, 127, 127, 0.08));
   font-weight: 600;
+  position: sticky;
+  top: 0;
+  /* Sit above any row backgrounds when scrolled. */
+  z-index: 1;
+}
+/* Subtle zebra striping (skip the header row). */
+.msg.assistant tbody tr:nth-child(even) td {
+  background: rgba(127, 127, 127, 0.04);
+}
+.msg.assistant tbody tr:hover td {
+  background: var(--vscode-list-hoverBackground, rgba(127, 127, 127, 0.08));
 }
 
-/* Inline code */
+/* ---------- Inline code ---------- */
 .msg.assistant code {
   font-family: var(--vscode-editor-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
   font-size: 0.92em;
@@ -486,7 +531,20 @@ body {
   border: 1px solid var(--code-border);
   border-radius: 3px;
   padding: 1px 5px;
+  /* Long identifiers (file paths, fully-qualified names) wrap rather than
+     bursting the bubble's width. */
   white-space: break-spaces;
+  overflow-wrap: anywhere;
+}
+/* Inline code inside headings: don't out-shout the heading itself. */
+.msg.assistant h1 code,
+.msg.assistant h2 code,
+.msg.assistant h3 code,
+.msg.assistant h4 code,
+.msg.assistant h5 code,
+.msg.assistant h6 code {
+  font-size: 0.88em;
+  padding: 0 4px;
 }
 
 /* Fenced code blocks */

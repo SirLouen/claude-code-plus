@@ -63,3 +63,17 @@ export function renderMarkdown(text: string): string {
     return escapeHtml(text);
   }
 }
+
+/**
+ * Inline-only variant — no surrounding `<p>` wrapping. Use for short bits of
+ * Claude-authored prose embedded in custom UI (question text, option
+ * descriptions) where a block `<p>` would add unwanted margin.
+ */
+export function renderMarkdownInline(text: string): string {
+  if (!marked) return escapeHtml(text);
+  try {
+    return marked.parseInline(text);
+  } catch {
+    return escapeHtml(text);
+  }
+}
