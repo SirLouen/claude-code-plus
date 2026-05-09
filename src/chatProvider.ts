@@ -48,6 +48,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private readonly client = new ClaudeClient();
   private readonly titles: TitleStore;
+  /**
+   * Last-broadcast slash-command list, joined into a single string. Used to
+   * avoid re-posting the identical list on every turn's `system/init` event.
+   */
+  private lastSlashCommandsKey = '';
 
   private readonly conversations = new Map<string, Conversation>();
   private order: string[] = [];
@@ -423,12 +428,21 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
       case 'system':
         if (evt.subtype === 'init') {
-          const data = evt.data as { session_id?: string; model?: string };
+          const data = evt.data as {
+            session_id?: string;
+            model?: string;
+            slash_commands?: string[];
+          };
           if (data.session_id) {
             conv.sessionId = data.session_id;
             // Pick up any persisted custom title for this session.
             const stored = this.titles.get(data.session_id);
             if (stored) conv.customTitle = stored;
+          }
+          // Forward the live slash-command list so the composer's palette
+          // can offer skill-contributed commands too (not just the built-ins).
+          if (Array.isArray(data.slash_commands) && data.slash_commands.length > 0) {
+            this.broadcastSlashCommands(data.slash_commands);
           }
           this.post({
             type: 'system',
@@ -534,6 +548,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         status: c.status,
       }));
     this.post({ type: 'conversations', list, activeId: this.activeId });
+  }
+
+  /**
+   * Forward the live slash-command list (built-ins + skill-contributed) to
+   * the webview's slash-palette. Deduplicates against the last-broadcast list
+   * so we don't churn the popup on every turn's init event.
+   */
+  private broadcastSlashCommands(commands: string[]) {
+    const sorted = [...commands].sort();
+    const key = sorted.join('|');
+    if (key === this.lastSlashCommandsKey) return;
+    this.lastSlashCommandsKey = key;
+    this.post({ type: 'slash_commands', commands: sorted });
   }
 
   // ---------------------------------------------------------------- helpers

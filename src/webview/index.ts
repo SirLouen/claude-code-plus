@@ -21,6 +21,7 @@ import { syncModeButton } from './composer';
 import { renderTabs } from './tabs';
 import { renderSessions } from './sessions';
 import { renderReplay } from './replay';
+import { setSlashCommands } from './slash-palette';
 import { appendTool, appendToolResult, handlePermissionButtonClick } from './tools';
 import { appendQuestion, handleQuestionClick } from './questions';
 import { scrollToBottom } from './containers';
@@ -88,6 +89,10 @@ window.addEventListener('message', (e: MessageEvent) => {
     case 'permission_mode':
       state.currentPermissionMode = msg.mode;
       syncModeButton();
+      break;
+
+    case 'slash_commands':
+      setSlashCommands(msg.commands || []);
       break;
 
     case 'conversations':

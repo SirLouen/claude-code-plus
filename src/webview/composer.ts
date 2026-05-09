@@ -9,6 +9,8 @@ import { state, type PendingAttachment } from './state';
 import { appendMsg, appendUserMsg } from './containers';
 import { assistantBubbles, assistantBuffers, tabStatuses } from './state';
 import { newId } from './utils';
+import { handleSlashPaletteKey, updateSlashPalette } from './slash-palette';
+import { tryHandleLocalCommand } from './slash-local';
 
 // ---------- DOM restructure (composer-row + chip-strip + picker) ------------
 
@@ -240,6 +242,17 @@ function sendOrCancel(): void {
   const text = input.value.trim();
   if (!text && state.pendingAttachments.length === 0) return;
 
+  // Intercept locally-handled slash commands (clear, help, title, exit,
+  // resume) BEFORE forwarding anything to Claude. Anything tryHandleLocalCommand
+  // doesn't recognize falls through to the normal send path — which is what
+  // we want for skill-contributed commands like /init, /review, etc.
+  if (text && tryHandleLocalCommand(text)) {
+    input.value = '';
+    state.pendingAttachments = [];
+    autoResize();
+    return;
+  }
+
   const id = newId();
   appendUserMsg(state.activeId, text, state.pendingAttachments, id + '-u');
   const bubble = appendMsg(state.activeId, 'assistant', '', id);
@@ -267,12 +280,29 @@ function sendOrCancel(): void {
 
 sendBtn.addEventListener('click', sendOrCancel);
 input.addEventListener('keydown', (e) => {
+  // Let the slash-palette consume arrow keys / Tab / Esc when it's open.
+  // Enter is intentionally NOT consumed by the palette — we always want it to
+  // send the line, never to silently auto-execute a highlighted command.
+  if (handleSlashPaletteKey(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     sendOrCancel();
   }
 });
-input.addEventListener('input', autoResize);
+input.addEventListener('input', () => {
+  updateSlashPalette(input.value, input.selectionStart ?? input.value.length);
+  autoResize();
+});
+// Also re-evaluate on cursor moves (clicking elsewhere in the input might
+// take us in/out of the slash-word).
+input.addEventListener('click', () => {
+  updateSlashPalette(input.value, input.selectionStart ?? input.value.length);
+});
+input.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+    updateSlashPalette(input.value, input.selectionStart ?? input.value.length);
+  }
+});
 
 // Initial sizing.
 autoResize();

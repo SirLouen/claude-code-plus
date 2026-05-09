@@ -1,16 +1,20 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import {
   buildPermissionHint,
+  detectSlashContext,
   escapeAttr,
   escapeHtml,
+  filterCommands,
   humanAgo,
   isPermissionDenial,
   isToolUseError,
   newId,
   parsePermissionDenial,
+  parseSlashCommand,
   parseToolUseError,
   shortenPathForLabel,
   statusLabel,
+  type SlashCommand,
 } from '../../src/webview/utils';
 
 describe('escapeHtml', () => {
@@ -114,6 +118,111 @@ describe('buildPermissionHint', () => {
   });
   it('warns about plan mode', () => {
     expect(buildPermissionHint('plan', 'anything')).toMatch(/Plan mode is active/);
+  });
+});
+
+describe('detectSlashContext', () => {
+  it('returns null when input does not start with /', () => {
+    expect(detectSlashContext('hello', 5)).toBeNull();
+    expect(detectSlashContext('', 0)).toBeNull();
+    expect(detectSlashContext(' /clear', 7)).toBeNull();
+  });
+
+  it('returns the empty query right after typing /', () => {
+    expect(detectSlashContext('/', 1)).toEqual({ query: '' });
+  });
+
+  it('returns the partial query as the user types the command name', () => {
+    expect(detectSlashContext('/cl', 3)).toEqual({ query: 'cl' });
+    expect(detectSlashContext('/clear', 6)).toEqual({ query: 'clear' });
+  });
+
+  it('returns the full slash word when cursor is in the middle of it', () => {
+    // "/clear" with cursor at position 4 (before "ar") still gives query "clear"
+    expect(detectSlashContext('/clear', 4)).toEqual({ query: 'clear' });
+  });
+
+  it('returns null once the cursor has moved past the first space', () => {
+    expect(detectSlashContext('/title my new title', 10)).toBeNull();
+    expect(detectSlashContext('/title my', 9)).toBeNull();
+  });
+
+  it('still returns the query if cursor is at the space (boundary)', () => {
+    expect(detectSlashContext('/title hello', 6)).toEqual({ query: 'title' });
+  });
+});
+
+describe('filterCommands', () => {
+  const all: SlashCommand[] = [
+    { name: 'clear', description: 'Clear conversation' },
+    { name: 'compact', description: 'Compact context' },
+    { name: 'context' },
+    { name: 'cost' },
+    { name: 'help' },
+    { name: 'security-review' },
+    { name: 'cool-thing' },
+  ];
+
+  it('returns everything (capped + sorted) for an empty query', () => {
+    const out = filterCommands(all, '');
+    expect(out.length).toBe(all.length);
+    // Length-tiebreak then alphabetical: cost(4), help(4), clear(5), context(7), compact(7), cool-thing(10), security-review(15)
+    expect(out[0].name).toBe('cost');
+    expect(out[1].name).toBe('help');
+  });
+
+  it('matches by case-insensitive prefix', () => {
+    expect(filterCommands(all, 'CL').map((c) => c.name)).toEqual(['clear']);
+    expect(filterCommands(all, 'co').map((c) => c.name).sort()).toEqual(
+      ['compact', 'context', 'cool-thing', 'cost'].sort(),
+    );
+  });
+
+  it('returns empty when nothing matches', () => {
+    expect(filterCommands(all, 'xyz')).toEqual([]);
+  });
+
+  it('caps the result at 12 rows', () => {
+    const many: SlashCommand[] = Array.from({ length: 30 }, (_, i) => ({
+      name: 'cmd' + i.toString().padStart(2, '0'),
+    }));
+    expect(filterCommands(many, 'cmd').length).toBe(12);
+  });
+});
+
+describe('parseSlashCommand', () => {
+  it('returns null for non-slash input', () => {
+    expect(parseSlashCommand('hello')).toBeNull();
+    expect(parseSlashCommand('')).toBeNull();
+    expect(parseSlashCommand('  ')).toBeNull();
+  });
+
+  it('parses bare commands', () => {
+    expect(parseSlashCommand('/clear')).toEqual({ command: 'clear', args: '' });
+    expect(parseSlashCommand('/help')).toEqual({ command: 'help', args: '' });
+  });
+
+  it('parses commands with single-word args', () => {
+    expect(parseSlashCommand('/title foo')).toEqual({ command: 'title', args: 'foo' });
+  });
+
+  it('preserves multi-word args verbatim', () => {
+    expect(parseSlashCommand('/title my plan v2')).toEqual({
+      command: 'title',
+      args: 'my plan v2',
+    });
+  });
+
+  it('trims surrounding whitespace and tolerates extra spaces', () => {
+    expect(parseSlashCommand('  /clear  ')).toEqual({ command: 'clear', args: '' });
+    expect(parseSlashCommand('/title    spaced   args')).toEqual({
+      command: 'title',
+      args: 'spaced   args',
+    });
+  });
+
+  it('returns an empty command for a lone slash', () => {
+    expect(parseSlashCommand('/')).toEqual({ command: '', args: '' });
   });
 });
 

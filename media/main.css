@@ -862,6 +862,61 @@ body {
 .todo-pending .todo-icon { color: var(--muted-fg); opacity: 0.7; }
 .todo-pending .todo-content { color: var(--muted-fg); }
 
+/* ---------- Slash-command palette ---------- */
+/* Anchored above the composer; relies on #composer being position: relative
+   (set by its existing rules — flex column container with no transforms). */
+#composer { position: relative; }
+#slash-palette {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 100%;
+  margin-bottom: 4px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  padding: 4px;
+  z-index: 50;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+#slash-palette[hidden] { display: none; }
+
+.slash-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+.slash-row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.slash-row.selected {
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+.slash-name {
+  flex: 0 0 auto;
+  font-family: var(--vscode-editor-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--vscode-charts-blue, #2196f3);
+}
+.slash-row.selected .slash-name { color: inherit; }
+.slash-desc {
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  color: var(--muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.slash-row.selected .slash-desc { color: inherit; opacity: 0.85; }
+
 /* ---------- Tool guardrail card (CLI-side tool_use_error) ---------- */
 .msg.tool-guardrail {
   align-self: stretch;

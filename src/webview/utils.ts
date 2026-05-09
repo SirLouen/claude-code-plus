@@ -80,6 +80,95 @@ export function buildPermissionHint(currentMode: string, action: string): string
   return 'Switch to "Bypass all" to auto-approve every tool, or use Accept below to allow this one turn.';
 }
 
+// ---------- Slash-command palette helpers ----------------------------------
+
+export interface SlashCommand {
+  name: string;
+  description?: string;
+}
+
+/**
+ * Returns the active slash-word query when the input is in "slash command
+ * mode", or null otherwise.
+ *
+ *   "/clear"     cursor=6  → { query: "clear" }
+ *   "/cl"        cursor=3  → { query: "cl" }
+ *   "/title my"  cursor=8  → null  (cursor is past the space)
+ *   "/title"     cursor=4  → { query: "title" }  (cursor inside the word)
+ *   "hello"      cursor=5  → null  (no leading slash)
+ */
+export function detectSlashContext(
+  value: string,
+  cursorPos: number,
+): { query: string } | null {
+  if (!value || !value.startsWith('/')) return null;
+  const firstSpace = value.indexOf(' ');
+  if (firstSpace !== -1 && cursorPos > firstSpace) return null;
+  const wordEnd = firstSpace === -1 ? value.length : firstSpace;
+  return { query: value.slice(1, wordEnd) };
+}
+
+/**
+ * Split a slash-prefixed line into command + remaining args. Returns null
+ * for any input that doesn't start with `/`. Whitespace-tolerant.
+ *
+ *   "/clear"          → { command: "clear",  args: "" }
+ *   "/title my plan"  → { command: "title",  args: "my plan" }
+ *   "  /help "        → { command: "help",   args: "" }
+ *   "hello"           → null
+ */
+export function parseSlashCommand(text: string): { command: string; args: string } | null {
+  if (!text) return null;
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('/')) return null;
+  const after = trimmed.slice(1);
+  const m = /^(\S*)(?:\s+([\s\S]*))?$/.exec(after);
+  if (!m) return { command: '', args: '' };
+  return { command: m[1] ?? '', args: (m[2] ?? '').trim() };
+}
+
+/**
+ * Slash commands that are interactive-only in the upstream Claude CLI and
+ * fail with confusing "No conversation found…" errors when invoked via
+ * `claude --print`. Filtered out of the palette so users can't reach them.
+ */
+export const UNSUPPORTED_SLASH_COMMANDS: ReadonlySet<string> = new Set([
+  'compact',
+  'cost',
+  'context',
+  'usage',
+  'insights',
+  'extra-usage',
+  'model',
+  'memory',
+  'fast-mode',
+]);
+
+/**
+ * Slash commands the webview handles locally — intercepted at send time and
+ * never forwarded to Claude. Order is significant for help text only.
+ */
+export const LOCAL_SLASH_COMMANDS: ReadonlyArray<{ name: string; description: string }> = [
+  { name: 'clear',  description: 'Clear this conversation' },
+  { name: 'help',   description: 'Show CC Plus help' },
+  { name: 'title',  description: 'Rename this conversation (e.g. /title my plan)' },
+  { name: 'exit',   description: 'Close this tab' },
+  { name: 'resume', description: 'Open the past-sessions panel' },
+];
+
+/**
+ * Filter and rank commands by prefix-match against `query`. Empty query
+ * returns every command unmodified (sorted alphabetically, capped). Capped at
+ * 12 rows so the popup stays compact even with hundreds of skill commands.
+ */
+export function filterCommands(commands: SlashCommand[], query: string): SlashCommand[] {
+  const q = query.toLowerCase();
+  return commands
+    .filter((c) => c.name.toLowerCase().startsWith(q))
+    .sort((a, b) => a.name.length - b.name.length || a.name.localeCompare(b.name))
+    .slice(0, 12);
+}
+
 // ---------- Tool-use guardrail parsing -------------------------------------
 // Claude Code wraps tool-implementation errors in
 //   <tool_use_error>...</tool_use_error>
