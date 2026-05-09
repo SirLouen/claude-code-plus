@@ -9,8 +9,10 @@ import { state, assistantBubbles, assistantBuffers } from './state';
 import {
   buildPermissionHint,
   isPermissionDenial,
+  isToolUseError,
   newId,
   parsePermissionDenial,
+  parseToolUseError,
 } from './utils';
 import { appendEditCard, appendMultiEditCard, appendWriteCard } from './diff-render';
 
@@ -131,6 +133,14 @@ export function appendToolResult(convId: string, content: unknown, isError: bool
     appendPermissionDenied(convId, txt);
     return;
   }
+  // CLI-level tool guardrails (e.g. "File has not been read yet"). These are
+  // not permission denials and not user-actionable in the same way — Claude
+  // typically pivots on its own — but they deserve clearer presentation than
+  // a scary "result (error)" red block.
+  if (isError && isToolUseError(txt)) {
+    appendToolUseError(convId, txt);
+    return;
+  }
 
   const container = ensureContainer(convId);
   const el = document.createElement('div');
@@ -225,6 +235,49 @@ export function lockPermissionCard(convId: string, status: 'accepted' | 'cancell
     ? '→ Accepted (retrying with bypass)'
     : '→ Cancelled';
   card.appendChild(echo);
+}
+
+// ---------- Tool-use guardrail card ----------------------------------------
+// Distinct from `permission`: this fires when the CLI's own tool implementation
+// rejects an action (e.g. "Read this file first"). No user buttons — Claude
+// will typically pivot. We just want to render it as a clear advisory rather
+// than a generic red error.
+
+export function appendToolUseError(convId: string, content: string): void {
+  const container = ensureContainer(convId);
+  const { kind, message } = parseToolUseError(content);
+
+  const el = document.createElement('div');
+  el.className = 'msg tool-guardrail';
+
+  const head = document.createElement('div');
+  head.className = 'guardrail-head';
+  head.textContent = '🛡 Tool guardrail';
+  el.appendChild(head);
+
+  const lead = document.createElement('div');
+  lead.className = 'guardrail-lead';
+
+  if (kind === 'read-first') {
+    lead.textContent = 'Claude tried to Edit/Write a file without first Reading it.';
+    el.appendChild(lead);
+
+    const hint = document.createElement('div');
+    hint.className = 'guardrail-hint';
+    hint.textContent =
+      'The CLI requires Reading existing files before modifying them, so Claude '
+      + 'has the current contents in context. Claude will usually retry by '
+      + 'Reading first, or fall back to another approach (e.g. a Bash command).';
+    el.appendChild(hint);
+  } else {
+    // Unknown kind — show the inner message verbatim, but in the friendly
+    // amber card rather than a red error block.
+    lead.textContent = message || 'A tool guardrail prevented this action.';
+    el.appendChild(lead);
+  }
+
+  container.appendChild(el);
+  scrollToBottom(container);
 }
 
 /** Wire click handling for the Accept / Cancel / Settings buttons. */

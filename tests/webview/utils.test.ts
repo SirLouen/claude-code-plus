@@ -5,8 +5,10 @@ import {
   escapeHtml,
   humanAgo,
   isPermissionDenial,
+  isToolUseError,
   newId,
   parsePermissionDenial,
+  parseToolUseError,
   shortenPathForLabel,
   statusLabel,
 } from '../../src/webview/utils';
@@ -112,6 +114,55 @@ describe('buildPermissionHint', () => {
   });
   it('warns about plan mode', () => {
     expect(buildPermissionHint('plan', 'anything')).toMatch(/Plan mode is active/);
+  });
+});
+
+describe('isToolUseError', () => {
+  it('matches the canonical wrapper', () => {
+    expect(isToolUseError(
+      "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
+    )).toBe(true);
+  });
+  it('matches with surrounding whitespace and case-insensitive tag', () => {
+    expect(isToolUseError(
+      "  <Tool_Use_Error>something went wrong</Tool_Use_Error>  "
+    )).toBe(true);
+  });
+  it('rejects unrelated text', () => {
+    expect(isToolUseError('plain error message')).toBe(false);
+    expect(isToolUseError('')).toBe(false);
+    expect(isToolUseError(null as any)).toBe(false);
+  });
+  it('does not match a half-open tag', () => {
+    expect(isToolUseError('<tool_use_error>oops')).toBe(false);
+  });
+});
+
+describe('parseToolUseError', () => {
+  it('extracts the inner message and classifies read-first', () => {
+    const r = parseToolUseError(
+      "<tool_use_error>File has not been read yet. Read it first before writing to it.</tool_use_error>"
+    );
+    expect(r.kind).toBe('read-first');
+    expect(r.message).toBe('File has not been read yet. Read it first before writing to it.');
+  });
+
+  it('classifies unknown for other inner messages', () => {
+    const r = parseToolUseError("<tool_use_error>Bash exited with code 1</tool_use_error>");
+    expect(r.kind).toBe('unknown');
+    expect(r.message).toBe('Bash exited with code 1');
+  });
+
+  it('falls back to the raw input when the wrapper is absent', () => {
+    const r = parseToolUseError("plain error string");
+    expect(r.kind).toBe('unknown');
+    expect(r.message).toBe('plain error string');
+  });
+
+  it('handles empty input', () => {
+    const r = parseToolUseError("");
+    expect(r.kind).toBe('unknown');
+    expect(r.message).toBe('');
   });
 });
 

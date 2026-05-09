@@ -862,6 +862,33 @@ body {
 .todo-pending .todo-icon { color: var(--muted-fg); opacity: 0.7; }
 .todo-pending .todo-content { color: var(--muted-fg); }
 
+/* ---------- Tool guardrail card (CLI-side tool_use_error) ---------- */
+.msg.tool-guardrail {
+  align-self: stretch;
+  max-width: 100%;
+  background: var(--vscode-inputValidation-warningBackground, rgba(255, 193, 7, 0.06));
+  border: 1px solid var(--vscode-charts-yellow, #d7b500);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  padding: 10px 12px;
+}
+.guardrail-head {
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--vscode-charts-yellow, #d7b500);
+  margin-bottom: 6px;
+}
+.guardrail-lead {
+  font-size: 12.5px;
+  color: var(--vscode-foreground);
+  margin-bottom: 4px;
+}
+.guardrail-hint {
+  font-size: 11px;
+  color: var(--muted-fg);
+  line-height: 1.45;
+}
+
 /* ---------- Permission denial card ---------- */
 .msg.permission {
   align-self: stretch;

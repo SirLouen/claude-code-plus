@@ -80,6 +80,37 @@ export function buildPermissionHint(currentMode: string, action: string): string
   return 'Switch to "Bypass all" to auto-approve every tool, or use Accept below to allow this one turn.';
 }
 
+// ---------- Tool-use guardrail parsing -------------------------------------
+// Claude Code wraps tool-implementation errors in
+//   <tool_use_error>...</tool_use_error>
+// The most common case is the read-first guardrail (Edit/Write against an
+// existing file the model hasn't called Read on yet). We surface these as a
+// dedicated, friendlier "guardrail" card instead of a scary red error block.
+
+export type ToolUseErrorKind =
+  | 'read-first'    // "File has not been read yet. Read it first before writing to it."
+  | 'unknown';      // anything else inside the wrapper
+
+const RE_TOOL_USE_ERROR = /<tool_use_error\b[^>]*>([\s\S]*?)<\/tool_use_error>/i;
+
+export function isToolUseError(s: string): boolean {
+  if (!s) return false;
+  return RE_TOOL_USE_ERROR.test(s);
+}
+
+export function parseToolUseError(s: string): { kind: ToolUseErrorKind; message: string } {
+  const m = RE_TOOL_USE_ERROR.exec(s || '');
+  const message = (m ? m[1] : s || '').trim();
+  return { kind: classifyToolUseError(message), message };
+}
+
+function classifyToolUseError(msg: string): ToolUseErrorKind {
+  if (/has not been read yet/i.test(msg) || /Read it first before/i.test(msg)) {
+    return 'read-first';
+  }
+  return 'unknown';
+}
+
 /**
  * Cosmetic path label for diff card headers — keeps just the last few path
  * segments when the path is very long, so the header stays readable. The full
