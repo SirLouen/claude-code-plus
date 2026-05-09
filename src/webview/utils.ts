@@ -169,6 +169,83 @@ export function filterCommands(commands: SlashCommand[], query: string): SlashCo
     .slice(0, 12);
 }
 
+// ---------- @-mention file palette helpers ---------------------------------
+
+/**
+ * Returns the active `@`-token query when the input cursor is inside an
+ * `@`-mention, or null otherwise.
+ *
+ * Rules:
+ *  - The `@` must be at start of input or preceded by whitespace (so we don't
+ *    fire inside `email@example.com`).
+ *  - The query is everything between the `@` and the cursor — and must not
+ *    contain whitespace (typing a space ends the `@`-context).
+ *
+ *   "@"               cursor=1  → { query: "",        at: 0 }
+ *   "@src"            cursor=4  → { query: "src",     at: 0 }
+ *   "look @src/f"     cursor=11 → { query: "src/f",   at: 5 }
+ *   "@src "           cursor=5  → null  (whitespace inside slice)
+ *   "email@example"   cursor=13 → null  (no whitespace before @)
+ */
+export function detectAtContext(
+  value: string,
+  cursorPos: number,
+): { query: string; at: number } | null {
+  // Walk backwards from the cursor — first non-whitespace char that's an
+  // unescaped @ at a valid boundary wins. Bail on whitespace (would have
+  // ended the @-token).
+  for (let i = cursorPos - 1; i >= 0; i--) {
+    const ch = value[i];
+    if (ch === '@') {
+      const prev = i > 0 ? value[i - 1] : '';
+      if (i !== 0 && !/\s/.test(prev)) return null;
+      const between = value.slice(i + 1, cursorPos);
+      if (/\s/.test(between)) return null;
+      return { query: between, at: i };
+    }
+    if (/\s/.test(ch)) return null;
+  }
+  return null;
+}
+
+/**
+ * Rank workspace files by relevance to `query`. Empty query returns the first
+ * `limit` files unchanged. Otherwise, prioritize:
+ *   1. exact basename match
+ *   2. basename starts with query
+ *   3. basename contains query
+ *   4. full path contains query
+ * Ties broken by shorter-path-first.
+ */
+export function filterFiles(files: string[], query: string, limit = 12): string[] {
+  if (!query) return files.slice(0, limit);
+  const q = query.toLowerCase();
+
+  type Match = { path: string; score: number };
+  const matches: Match[] = [];
+
+  for (const path of files) {
+    const p = path.toLowerCase();
+    const slashIdx = p.lastIndexOf('/');
+    const basename = slashIdx >= 0 ? p.slice(slashIdx + 1) : p;
+
+    let score = 0;
+    if (basename === q) score = 1000;
+    else if (basename.startsWith(q)) score = 100;
+    else if (basename.includes(q)) score = 50;
+    else if (p.includes(q)) score = 25;
+    else continue;
+
+    matches.push({ path, score });
+  }
+
+  matches.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return a.path.length - b.path.length;
+  });
+  return matches.slice(0, limit).map((m) => m.path);
+}
+
 // ---------- Tool-use guardrail parsing -------------------------------------
 // Claude Code wraps tool-implementation errors in
 //   <tool_use_error>...</tool_use_error>

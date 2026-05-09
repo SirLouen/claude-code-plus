@@ -41,7 +41,6 @@ Then in VS Code:
 
 This is intentionally minimal. Likely follow-ups:
 
-- File @-mention autocomplete from the workspace
 - Inline diff rendering for `Edit`/`Write` tool calls
 - Permission prompt UI (instead of relying on CLI's default-allow modes)
 - Session list / resume picker

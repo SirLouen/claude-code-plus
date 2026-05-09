@@ -10,6 +10,7 @@ import { appendMsg, appendUserMsg } from './containers';
 import { assistantBubbles, assistantBuffers, tabStatuses } from './state';
 import { newId } from './utils';
 import { handleSlashPaletteKey, updateSlashPalette } from './slash-palette';
+import { handleFilePaletteKey, updateFilePalette } from './file-palette';
 import { tryHandleLocalCommand } from './slash-local';
 
 // ---------- DOM restructure (composer-row + chip-strip + picker) ------------
@@ -280,27 +281,35 @@ function sendOrCancel(): void {
 
 sendBtn.addEventListener('click', sendOrCancel);
 input.addEventListener('keydown', (e) => {
-  // Let the slash-palette consume arrow keys / Tab / Esc when it's open.
-  // Enter is intentionally NOT consumed by the palette — we always want it to
-  // send the line, never to silently auto-execute a highlighted command.
+  // Both palettes get a crack at arrow keys / Enter / Tab / Esc when open.
+  // Slash and file palettes are mutually exclusive at any given cursor
+  // position (input either starts with `/` or has an `@`-token before the
+  // cursor), so order between them doesn't matter — only one will return true.
+  // Enter while a palette is open *commits the highlighted item* (matching
+  // IntelliSense/command-palette convention) and does NOT also send. The
+  // user presses Enter a second time, with the palette closed, to send.
   if (handleSlashPaletteKey(e)) return;
+  if (handleFilePaletteKey(e)) return;
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     sendOrCancel();
   }
 });
+function syncPalettes(): void {
+  const cursor = input.selectionStart ?? input.value.length;
+  updateSlashPalette(input.value, cursor);
+  updateFilePalette(input.value, cursor);
+}
 input.addEventListener('input', () => {
-  updateSlashPalette(input.value, input.selectionStart ?? input.value.length);
+  syncPalettes();
   autoResize();
 });
-// Also re-evaluate on cursor moves (clicking elsewhere in the input might
-// take us in/out of the slash-word).
-input.addEventListener('click', () => {
-  updateSlashPalette(input.value, input.selectionStart ?? input.value.length);
-});
+// Cursor moves can also shift palette context (click into the middle of a
+// word, or use arrow keys to leave a token).
+input.addEventListener('click', syncPalettes);
 input.addEventListener('keyup', (e) => {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
-    updateSlashPalette(input.value, input.selectionStart ?? input.value.length);
+    syncPalettes();
   }
 });
 

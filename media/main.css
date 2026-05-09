@@ -862,6 +862,62 @@ body {
 .todo-pending .todo-icon { color: var(--muted-fg); opacity: 0.7; }
 .todo-pending .todo-content { color: var(--muted-fg); }
 
+/* ---------- @-mention file palette ---------- */
+/* Same anchor pattern as the slash palette — relative to #composer. */
+#file-palette {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 100%;
+  margin-bottom: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
+  border: 1px solid var(--vscode-panel-border);
+  border-radius: var(--radius);
+  padding: 4px;
+  z-index: 50;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+#file-palette[hidden] { display: none; }
+
+.file-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+}
+.file-row:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+.file-row.selected {
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground));
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+}
+.file-name {
+  flex: 0 0 auto;
+  font-family: var(--vscode-editor-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--vscode-foreground);
+}
+.file-row.selected .file-name { color: inherit; }
+.file-dir {
+  flex: 1 1 auto;
+  font-family: var(--vscode-editor-font-family, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+  font-size: 11px;
+  color: var(--muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  direction: rtl; /* keep the deepest segments visible when truncating */
+}
+.file-row.selected .file-dir { color: inherit; opacity: 0.85; }
+
 /* ---------- Slash-command palette ---------- */
 /* Anchored above the composer; relies on #composer being position: relative
    (set by its existing rules — flex column container with no transforms). */

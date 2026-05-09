@@ -123,7 +123,10 @@ export function handleSlashPaletteKey(e: KeyboardEvent): boolean {
   if (!visible) return false;
   if (e.key === 'ArrowDown') { e.preventDefault(); moveSel(1); return true; }
   if (e.key === 'ArrowUp')   { e.preventDefault(); moveSel(-1); return true; }
-  if (e.key === 'Tab') {
+  // Enter and Tab both confirm the highlighted item (matches IntelliSense /
+  // command-palette conventions everywhere else in VSCode). Enter does NOT
+  // also send the message — the user presses Enter a second time for that.
+  if (e.key === 'Enter' || e.key === 'Tab') {
     e.preventDefault();
     if (currentFiltered[selectedIdx]) commitSelection(currentFiltered[selectedIdx].name);
     return true;
@@ -133,7 +136,6 @@ export function handleSlashPaletteKey(e: KeyboardEvent): boolean {
     hide();
     return true;
   }
-  // Enter intentionally not consumed — sending the line stays as the user expects.
   return false;
 }
 

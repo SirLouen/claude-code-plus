@@ -22,6 +22,7 @@ import { renderTabs } from './tabs';
 import { renderSessions } from './sessions';
 import { renderReplay } from './replay';
 import { setSlashCommands } from './slash-palette';
+import { setWorkspaceFiles } from './file-palette';
 import { appendTool, appendToolResult, handlePermissionButtonClick } from './tools';
 import { appendQuestion, handleQuestionClick } from './questions';
 import { scrollToBottom } from './containers';
@@ -93,6 +94,10 @@ window.addEventListener('message', (e: MessageEvent) => {
 
     case 'slash_commands':
       setSlashCommands(msg.commands || []);
+      break;
+
+    case 'workspace_files':
+      setWorkspaceFiles(msg.files || []);
       break;
 
     case 'conversations':

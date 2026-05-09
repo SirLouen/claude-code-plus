@@ -123,6 +123,7 @@ export type OutboundMessage =
   | { type: 'cleared'; convId: string }
   | { type: 'permission_mode'; mode: string }
   | { type: 'slash_commands'; commands: string[] }
+  | { type: 'workspace_files'; files: string[] }
   | { type: 'sessions'; list: SessionListItem[] }
   | {
       type: 'replay';

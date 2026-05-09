@@ -1,10 +1,12 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import {
   buildPermissionHint,
+  detectAtContext,
   detectSlashContext,
   escapeAttr,
   escapeHtml,
   filterCommands,
+  filterFiles,
   humanAgo,
   isPermissionDenial,
   isToolUseError,
@@ -187,6 +189,91 @@ describe('filterCommands', () => {
       name: 'cmd' + i.toString().padStart(2, '0'),
     }));
     expect(filterCommands(many, 'cmd').length).toBe(12);
+  });
+});
+
+describe('detectAtContext', () => {
+  it('returns null when no @ is in input', () => {
+    expect(detectAtContext('hello', 5)).toBeNull();
+    expect(detectAtContext('', 0)).toBeNull();
+  });
+
+  it('detects @ at start of input', () => {
+    expect(detectAtContext('@', 1)).toEqual({ query: '', at: 0 });
+    expect(detectAtContext('@src', 4)).toEqual({ query: 'src', at: 0 });
+    expect(detectAtContext('@src/foo.ts', 11)).toEqual({ query: 'src/foo.ts', at: 0 });
+  });
+
+  it('detects @ after whitespace', () => {
+    expect(detectAtContext('look @src', 9)).toEqual({ query: 'src', at: 5 });
+    expect(detectAtContext('a b @s', 6)).toEqual({ query: 's', at: 4 });
+  });
+
+  it('rejects @ that is NOT at a word boundary (e.g. inside an email)', () => {
+    expect(detectAtContext('email@example.com', 17)).toBeNull();
+    expect(detectAtContext('a@b', 3)).toBeNull();
+  });
+
+  it('returns null once cursor has crossed whitespace after the @', () => {
+    expect(detectAtContext('@src ', 5)).toBeNull();
+    expect(detectAtContext('@src foo', 8)).toBeNull();
+  });
+
+  it('handles cursor in the middle of an @-token', () => {
+    // "@src/foo" cursor=4 → query is "src" (everything from @+1 up to cursor)
+    expect(detectAtContext('@src/foo', 4)).toEqual({ query: 'src', at: 0 });
+  });
+
+  it('finds the most recent @ when there are multiple', () => {
+    // "@a @b" cursor=5 → second @ wins
+    expect(detectAtContext('@a @b', 5)).toEqual({ query: 'b', at: 3 });
+  });
+});
+
+describe('filterFiles', () => {
+  const files = [
+    'README.md',
+    'src/foo.ts',
+    'src/bar.ts',
+    'src/utils/foo-helper.ts',
+    'lib/foo.js',
+    'tests/foo.test.ts',
+  ];
+
+  it('returns first N files for empty query (capped)', () => {
+    expect(filterFiles(files, '', 3)).toEqual(['README.md', 'src/foo.ts', 'src/bar.ts']);
+  });
+
+  it('ranks exact basename matches highest', () => {
+    const out = filterFiles(files, 'foo.ts');
+    expect(out[0]).toBe('src/foo.ts');
+  });
+
+  it('ranks basename starts-with above basename contains', () => {
+    const out = filterFiles(files, 'foo');
+    // src/foo.ts (basename starts-with) before src/utils/foo-helper.ts (also starts-with) before tests/foo.test.ts
+    expect(out[0]).toBe('src/foo.ts');
+    expect(out.includes('src/utils/foo-helper.ts')).toBe(true);
+  });
+
+  it('matches by full-path substring as last resort', () => {
+    const out = filterFiles(files, 'tests');
+    expect(out).toContain('tests/foo.test.ts');
+  });
+
+  it('returns empty when nothing matches', () => {
+    expect(filterFiles(files, 'xyzzy')).toEqual([]);
+  });
+
+  it('caps results at the requested limit', () => {
+    const many = Array.from({ length: 50 }, (_, i) => `src/file${i.toString().padStart(2, '0')}.ts`);
+    expect(filterFiles(many, 'file').length).toBe(12);
+    expect(filterFiles(many, 'file', 5).length).toBe(5);
+  });
+
+  it('is case-insensitive', () => {
+    expect(filterFiles(files, 'README')).toContain('README.md');
+    expect(filterFiles(files, 'readme')).toContain('README.md');
   });
 });
 

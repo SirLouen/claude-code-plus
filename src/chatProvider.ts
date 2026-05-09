@@ -5,6 +5,7 @@ import * as vscode from 'vscode';
 import { ClaudeClient, ClaudeEvent } from './claudeClient';
 import { listSessions, readSessionForReplay, sessionFilePath } from './sessionStore';
 import { TitleStore } from './titleStore';
+import { loadWorkspaceFiles } from './workspaceFiles';
 import { normalizeAskUserQuestion } from './messageHelpers';
 import {
   AnswerForQuestion,
@@ -72,6 +73,24 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'media')],
     };
     webviewView.webview.html = this.renderHtml(webviewView.webview);
+
+    // Watch the workspace for added/removed/renamed files so the @-mention
+    // palette stays current. Debounce: many file ops fire dozens of events
+    // in a burst (e.g. `npm install`); we only need to re-broadcast once.
+    let refreshTimer: NodeJS.Timeout | undefined;
+    const scheduleRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = undefined;
+        this.broadcastWorkspaceFiles();
+      }, 500);
+    };
+    this.context.subscriptions.push(
+      vscode.workspace.onDidCreateFiles(scheduleRefresh),
+      vscode.workspace.onDidDeleteFiles(scheduleRefresh),
+      vscode.workspace.onDidRenameFiles(scheduleRefresh),
+      vscode.workspace.onDidChangeWorkspaceFolders(scheduleRefresh),
+    );
 
     webviewView.webview.onDidReceiveMessage((msg: InboundMessage) => {
       switch (msg.type) {
@@ -152,6 +171,23 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       permissionMode: cfg.get<string>('permissionMode') ?? 'acceptEdits',
     });
     this.broadcastConversations();
+    // Kick off the workspace-files load asynchronously — the @-mention palette
+    // becomes useful as soon as this resolves (~tens of ms for typical repos).
+    this.broadcastWorkspaceFiles();
+  }
+
+  /**
+   * Enumerate the workspace once and ship the path list to the @-mention
+   * palette. Errors are swallowed (palette just stays empty). Re-runs are
+   * triggered by FS-event watchers registered in `resolveWebviewView`.
+   */
+  private async broadcastWorkspaceFiles(): Promise<void> {
+    try {
+      const files = await loadWorkspaceFiles();
+      this.post({ type: 'workspace_files', files });
+    } catch {
+      /* swallow */
+    }
   }
 
   private async handleSend(
