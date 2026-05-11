@@ -2,7 +2,7 @@
   "name": "claude-code-plus",
   "displayName": "Claude Code Plus",
   "description": "Enhanced Claude Code experience for VS Code — sidebar chat backed by your Claude Code subscription.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "sirlouen",
   "license": "MIT",
   "engines": {
