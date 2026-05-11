@@ -16,7 +16,7 @@ import {
 } from './state';
 import { setupMarked, renderMarkdown } from './markdown';
 import { setStatus } from './status';
-import { appendMsg } from './containers';
+import { appendMsg, dismissThinkingIndicator } from './containers';
 import { syncCtxIndicator, syncEditorContextChip, syncModeButton } from './composer';
 import { renderTabs } from './tabs';
 import { renderSessions } from './sessions';
@@ -164,6 +164,10 @@ window.addEventListener('message', (e: MessageEvent) => {
       if (!buffers || !bubbles) break;
       let bubble = bubbles.get(msg.msgId);
       if (!bubble) {
+        // First piece of output for this turn (or post-tool segment) — drop
+        // the "thinking…" spinner so the text takes its place instead of
+        // appearing beneath it.
+        dismissThinkingIndicator(msg.convId);
         bubble = appendMsg(msg.convId, 'assistant', '', msg.msgId);
         bubbles.set(msg.msgId, bubble);
         buffers.set(msg.msgId, '');
@@ -180,6 +184,7 @@ window.addEventListener('message', (e: MessageEvent) => {
       // spawn a fresh bubble appended after this tool block. The tool_use
       // event doesn't carry a msgId, so we clear the whole per-conv lookup;
       // any sealed bubble stays in the DOM, just no longer mutated.
+      dismissThinkingIndicator(msg.convId);
       assistantBubbles.get(msg.convId)?.clear();
       assistantBuffers.get(msg.convId)?.clear();
       appendTool(msg.convId, msg.payload.name, msg.payload.input);

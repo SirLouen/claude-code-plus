@@ -6,7 +6,7 @@ import { post } from './bridge';
 import type { ConversationInfo } from '../types';
 import { input, tabStrip } from './dom';
 import { messageContainers, state, tabStatuses, tabTitles } from './state';
-import { ensureContainer } from './containers';
+import { ensureContainer, syncThinkingIndicator } from './containers';
 import { setBusy, syncCtxIndicator } from './composer';
 import { setStatus } from './status';
 import { statusLabel } from './utils';
@@ -18,6 +18,9 @@ export function renderTabs(list: ConversationInfo[], newActiveId?: string): void
   list.forEach((c) => {
     tabStatuses.set(c.id, c.status);
     tabTitles.set(c.id, c.title);
+    // Show/hide the inline spinner whenever the backend reports a status
+    // change — works across tab switches and replay scenarios.
+    syncThinkingIndicator(c.id, c.status);
 
     const tab = document.createElement('button');
     tab.type = 'button';

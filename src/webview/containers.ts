@@ -35,6 +35,41 @@ export function scrollToBottom(container?: HTMLElement | null): void {
   if (target) target.scrollTop = target.scrollHeight;
 }
 
+/**
+ * Show or hide the "Claude is thinking…" inline spinner for a conversation.
+ *
+ * Lifecycle: shown the moment the conv's status flips to `thinking`, and
+ * removed either when status leaves `thinking` OR when the first piece of
+ * model output (text / tool_use / tool_result) lands — whichever comes first.
+ * Removing on first output keeps the spinner from sitting awkwardly *above*
+ * a tool block that's already mid-render.
+ */
+export function syncThinkingIndicator(convId: string, status: string): void {
+  const container = messageContainers.get(convId);
+  if (!container) return;
+  const existing = container.querySelector('.thinking-indicator') as HTMLElement | null;
+  if (status === 'thinking') {
+    if (existing) return;
+    const el = document.createElement('div');
+    el.className = 'thinking-indicator';
+    el.setAttribute('aria-live', 'polite');
+    el.innerHTML =
+      '<span class="thinking-spinner" aria-hidden="true"></span>' +
+      '<span class="thinking-label">thinking…</span>';
+    container.appendChild(el);
+    if (convId === state.activeId) scrollToBottom(container);
+  } else if (existing) {
+    existing.remove();
+  }
+}
+
+/** Drop the spinner immediately once real output appears, regardless of
+ *  whether the extension has gotten around to broadcasting a status flip. */
+export function dismissThinkingIndicator(convId: string): void {
+  const container = messageContainers.get(convId);
+  container?.querySelector('.thinking-indicator')?.remove();
+}
+
 export type MsgKind = 'user' | 'assistant' | 'system' | 'error' | 'tool';
 
 /**

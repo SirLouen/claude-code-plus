@@ -627,6 +627,38 @@ body {
   font-family: inherit;
 }
 
+/* ---------- "Claude is thinking…" inline indicator ---------- */
+.thinking-indicator {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin: 4px 0;
+  color: var(--muted-fg);
+  font-size: 12px;
+  font-style: italic;
+  /* Gentle fade-in so it doesn't appear jarringly when the user hits send. */
+  animation: thinking-fade-in 160ms ease-out;
+}
+.thinking-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--code-border);
+  border-top-color: var(--vscode-charts-purple, #b388ff);
+  animation: thinking-spin 720ms linear infinite;
+}
+@keyframes thinking-spin { to { transform: rotate(360deg); } }
+@keyframes thinking-fade-in {
+  from { opacity: 0; transform: translateY(2px); }
+  to   { opacity: 1; transform: none; }
+}
+/* Reduced-motion users get a static indicator with no animation. */
+@media (prefers-reduced-motion: reduce) {
+  .thinking-indicator { animation: none; }
+  .thinking-spinner   { animation: none; }
+}
+
 /* ---------- Markdown content (assistant bubble) ---------- */
 
 .msg.assistant > :first-child { margin-top: 0; }
