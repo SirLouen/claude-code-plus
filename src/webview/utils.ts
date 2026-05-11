@@ -39,10 +39,18 @@ export function humanAgo(ms: number): string {
 
 const RE_DENIAL_HEAD = /Claude requested permissions? to/i;
 const RE_DENIAL_TAIL = /haven['’]t\s+granted/i;
+// Newer Bash-tool emission for compound commands: each operator-separated leg
+// is permission-checked separately, and if any leg lacks blanket approval the
+// CLI returns this phrasing. Treat it as a denial so our Accept/Cancel UI
+// surfaces and the user can retry the turn with bypassed permissions.
+const RE_BASH_MULTIOP = /requires approval/i;
+const RE_BASH_MULTIOP_HEAD = /(?:This\s+)?Bash command contains multiple operations/i;
 
 export function isPermissionDenial(s: string): boolean {
   if (!s) return false;
-  return RE_DENIAL_HEAD.test(s) && RE_DENIAL_TAIL.test(s);
+  if (RE_DENIAL_HEAD.test(s) && RE_DENIAL_TAIL.test(s)) return true;
+  if (RE_BASH_MULTIOP_HEAD.test(s) && RE_BASH_MULTIOP.test(s)) return true;
+  return false;
 }
 
 /**
@@ -50,6 +58,13 @@ export function isPermissionDenial(s: string): boolean {
  * Falls back to `{action: '', target: <whole>}` when the pattern doesn't match.
  */
 export function parsePermissionDenial(s: string): { action: string; target: string } {
+  // New shape — compound-bash approval: pull out the offending leg between
+  // "The following part requires approval:" and the next newline (or end).
+  if (RE_BASH_MULTIOP_HEAD.test(s)) {
+    const m = /requires approval:?\s*([\s\S]+?)(?:\n\n|$)/i.exec(s);
+    const target = m ? m[1].trim() : s;
+    return { action: 'run', target };
+  }
   const m = /Claude requested permissions? to\s+([^,]+?)(?:,|$)/i.exec(s);
   if (!m) return { action: '', target: s };
   const tail = m[1].trim();

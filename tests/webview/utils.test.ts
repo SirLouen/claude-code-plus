@@ -107,6 +107,11 @@ describe('isPermissionDenial', () => {
     expect(isPermissionDenial('File not found')).toBe(false);
     expect(isPermissionDenial('')).toBe(false);
   });
+  it('matches the compound-bash "requires approval" shape', () => {
+    expect(isPermissionDenial(
+      'This Bash command contains multiple operations. The following part requires approval: grep -v "grep -" ; ls /tmp'
+    )).toBe(true);
+  });
 });
 
 describe('parsePermissionDenial', () => {
@@ -116,6 +121,14 @@ describe('parsePermissionDenial', () => {
     );
     expect(r.action).toBe('write to');
     expect(r.target).toBe('/home/foo/bar.txt');
+  });
+
+  it('pulls the offending leg out of a compound-bash approval message', () => {
+    const r = parsePermissionDenial(
+      'This Bash command contains multiple operations. The following part requires approval: grep -v "grep -" ; echo done'
+    );
+    expect(r.action).toBe('run');
+    expect(r.target).toBe('grep -v "grep -" ; echo done');
   });
 
   it('falls back gracefully when the pattern doesn\'t match', () => {
