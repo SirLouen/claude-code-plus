@@ -112,6 +112,11 @@ describe('isPermissionDenial', () => {
       'This Bash command contains multiple operations. The following part requires approval: grep -v "grep -" ; ls /tmp'
     )).toBe(true);
   });
+  it('matches the "sensitive file" variant (no haven\'t-granted tail)', () => {
+    expect(isPermissionDenial(
+      'Claude requested permissions to edit /home/me/.vscode/settings.json which is a sensitive file.'
+    )).toBe(true);
+  });
 });
 
 describe('parsePermissionDenial', () => {
@@ -121,6 +126,14 @@ describe('parsePermissionDenial', () => {
     );
     expect(r.action).toBe('write to');
     expect(r.target).toBe('/home/foo/bar.txt');
+  });
+
+  it('strips the "which is a sensitive file" explanation from the target', () => {
+    const r = parsePermissionDenial(
+      'Claude requested permissions to edit /home/me/.vscode/settings.json which is a sensitive file.'
+    );
+    expect(r.action).toBe('edit');
+    expect(r.target).toBe('/home/me/.vscode/settings.json');
   });
 
   it('pulls the offending leg out of a compound-bash approval message', () => {

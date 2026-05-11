@@ -37,19 +37,28 @@ export function humanAgo(ms: number): string {
 
 // ---------- Permission denial parsing ---------------------------------------
 
+// The CLI's permission-denial messages share a stable lead-in: "Claude
+// requested permission(s) to …". The exact tail varies a lot — historical
+// shapes we've observed in the wild:
+//   "…, but you haven't granted it yet."
+//   "…/foo.json which is a sensitive file."
+//   "… to edit /foo.json" (truncated)
+// Requiring a specific tail keeps producing false negatives (the user has now
+// hit three different variants), so we match on the head alone. The phrase
+// "Claude requested permissions to" doesn't appear in normal tool output, so
+// false positives are not a real concern.
 const RE_DENIAL_HEAD = /Claude requested permissions? to/i;
-const RE_DENIAL_TAIL = /haven['’]t\s+granted/i;
 // Newer Bash-tool emission for compound commands: each operator-separated leg
 // is permission-checked separately, and if any leg lacks blanket approval the
 // CLI returns this phrasing. Treat it as a denial so our Accept/Cancel UI
 // surfaces and the user can retry the turn with bypassed permissions.
-const RE_BASH_MULTIOP = /requires approval/i;
 const RE_BASH_MULTIOP_HEAD = /(?:This\s+)?Bash command contains multiple operations/i;
+const RE_BASH_MULTIOP_TAIL = /requires approval/i;
 
 export function isPermissionDenial(s: string): boolean {
   if (!s) return false;
-  if (RE_DENIAL_HEAD.test(s) && RE_DENIAL_TAIL.test(s)) return true;
-  if (RE_BASH_MULTIOP_HEAD.test(s) && RE_BASH_MULTIOP.test(s)) return true;
+  if (RE_DENIAL_HEAD.test(s)) return true;
+  if (RE_BASH_MULTIOP_HEAD.test(s) && RE_BASH_MULTIOP_TAIL.test(s)) return true;
   return false;
 }
 
@@ -65,9 +74,12 @@ export function parsePermissionDenial(s: string): { action: string; target: stri
     const target = m ? m[1].trim() : s;
     return { action: 'run', target };
   }
-  const m = /Claude requested permissions? to\s+([^,]+?)(?:,|$)/i.exec(s);
+  // Stop the capture at any of the known explanatory tails (",", " but ",
+  // " which is ", " — "), so the "sensitive file" variant doesn't leak the
+  // explanation into the displayed target.
+  const m = /Claude requested permissions? to\s+([\s\S]+?)(?:,| but | which is | —|\.\s|$)/i.exec(s);
   if (!m) return { action: '', target: s };
-  const tail = m[1].trim();
+  const tail = m[1].trim().replace(/\.$/, '');
   const sm = /^([\w\s-]+?\s+to|use|run|execute|read|edit|write|fetch)\s+(.+)$/i.exec(tail);
   if (sm) return { action: sm[1].trim(), target: sm[2].trim() };
   return { action: '', target: tail };
