@@ -1,0 +1,78 @@
+# Build the VSIX on every `v*.*.*` tag and publish it as a GitHub Release.
+#
+# Trigger flow:
+#   1. Bump `version` in package.json on `main`.
+#   2. `git tag v0.1.2 && git push --tags` (tag MUST match package.json — we
+#      verify this and fail loudly otherwise, so a mismatched release never
+#      gets cut).
+#   3. This workflow installs deps, runs tests, packages, and creates a
+#      GitHub Release with the .vsix attached.
+#
+# Marketplace publish (vsce publish) is intentionally not wired — flip to it
+# later by adding `vsce publish --packagePath …` with a VSCE_PAT secret.
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write  # required to create the Release and upload the asset
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # `packageManager` in package.json pins pnpm@9.15.0; corepack respects it.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Enable pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.0 --activate
+          pnpm --version
+
+      # Fail fast if the pushed tag and package.json disagree — otherwise we'd
+      # ship a VSIX whose internal version doesn't match the Release name.
+      - name: Verify tag matches package.json version
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          PKG=$(node -p "require('./package.json').version")
+          echo "tag=$TAG  package.json=$PKG"
+          if [ "$TAG" != "$PKG" ]; then
+            echo "::error::Tag v$TAG does not match package.json version $PKG"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run tests
+        run: pnpm test
+
+      # `pnpm run package` runs compile + `vsce package` and drops the .vsix
+      # at the repo root as claude-code-plus-<version>.vsix.
+      - name: Build VSIX
+        run: pnpm run package
+
+      - name: Locate built VSIX
+        id: vsix
+        run: |
+          path=$(ls claude-code-plus-*.vsix | head -n1)
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          echo "Built: $path"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.vsix.outputs.path }}
+          generate_release_notes: true
+          # Pre-release if the tag has a hyphen suffix (e.g. v0.1.2-beta).
+          prerelease: ${{ contains(github.ref_name, '-') }}
