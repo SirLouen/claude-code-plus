@@ -39,21 +39,38 @@ export function appendTool(convId: string, name: string, toolInput: unknown): vo
   }
 
   const container = ensureContainer(convId);
-  const el = document.createElement('div');
+  const el = document.createElement('details');
   el.className = 'msg tool';
-  const head = document.createElement('div');
-  head.className = 'tool-head';
-  head.textContent = '🔧 ' + name;
+  // Bash shows the literal command in the summary so the user sees what ran
+  // without expanding. Other tools fall back to a short input preview.
+  const summary = document.createElement('summary');
+  summary.className = 'tool-head';
+  const summaryText = bashSummary(name, toolInput) ?? `🔧 ${name}`;
+  summary.textContent = summaryText;
+  el.appendChild(summary);
   const body = document.createElement('pre');
   body.className = 'tool-body';
   let preview: string;
   try { preview = JSON.stringify(toolInput, null, 2); } catch { preview = String(toolInput); }
   if (preview && preview.length > 600) preview = preview.slice(0, 600) + '…';
   body.textContent = preview ?? '';
-  el.appendChild(head);
   el.appendChild(body);
   container.appendChild(el);
   scrollToBottom(container);
+}
+
+/**
+ * One-line summary for a Bash tool_use, used as the collapsed `<summary>`.
+ * Falls back to undefined for tools we don't special-case.
+ */
+function bashSummary(name: string, input: unknown): string | undefined {
+  if (name !== 'Bash' || !input || typeof input !== 'object') return undefined;
+  const inp = input as { command?: string; description?: string };
+  const cmd = (inp.command ?? '').replace(/\s+/g, ' ').trim();
+  const desc = (inp.description ?? '').trim();
+  const oneLine = cmd.length > 80 ? cmd.slice(0, 77) + '…' : cmd;
+  // Description (if present) goes after the bullet so the user can skim it.
+  return desc ? `🔧 Bash · ${desc} — ${oneLine}` : `🔧 Bash · ${oneLine}`;
 }
 
 // ---------- TodoWrite checklist --------------------------------------------
@@ -143,18 +160,29 @@ export function appendToolResult(convId: string, content: unknown, isError: bool
   }
 
   const container = ensureContainer(convId);
-  const el = document.createElement('div');
+  const el = document.createElement('details');
   el.className = 'msg tool';
   if (isError) el.classList.add('tool-error');
-  const head = document.createElement('div');
+  // First non-empty line of the output makes a useful collapsed summary —
+  // mirrors what the official Claude Code extension shows in its chat.
+  const firstLine = (txt.split('\n').find((l) => l.trim().length > 0) ?? '').trim();
+  const linesCount = txt ? txt.split('\n').length : 0;
+  const head = document.createElement('summary');
   head.className = 'tool-head';
-  head.textContent = isError ? '↳ result (error)' : '↳ result';
+  const lead = isError ? '↳ result (error)' : '↳ result';
+  const meta = linesCount > 1 ? ` · ${linesCount} lines` : '';
+  const peek = firstLine
+    ? ` — ${firstLine.length > 80 ? firstLine.slice(0, 77) + '…' : firstLine}`
+    : '';
+  head.textContent = `${lead}${meta}${peek}`;
   const body = document.createElement('pre');
   body.className = 'tool-body';
   const truncated = txt.length > 800 ? txt.slice(0, 800) + '…' : txt;
   body.textContent = truncated;
   el.appendChild(head);
   el.appendChild(body);
+  // Errors are auto-expanded — failures are usually what the user wants to see.
+  if (isError) el.open = true;
   container.appendChild(el);
   scrollToBottom(container);
 }

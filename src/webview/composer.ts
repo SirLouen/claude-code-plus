@@ -6,8 +6,8 @@ import { post } from './bridge';
 import { composer, historyBtn, input, sendBtn, settingsBtn } from './dom';
 import { reflectStatusBarMode, setStatus } from './status';
 import { convContext, state, type PendingAttachment } from './state';
-import { appendMsg, appendUserMsg } from './containers';
-import { assistantBubbles, assistantBuffers, tabStatuses } from './state';
+import { appendUserMsg } from './containers';
+import { tabStatuses } from './state';
 import { newId } from './utils';
 import { handleSlashPaletteKey, updateSlashPalette } from './slash-palette';
 import { handleFilePaletteKey, updateFilePalette } from './file-palette';
@@ -384,9 +384,13 @@ function sendOrCancel(): void {
 
   const id = newId();
   appendUserMsg(state.activeId, text, state.pendingAttachments, id + '-u');
-  const bubble = appendMsg(state.activeId, 'assistant', '', id);
-  assistantBubbles.get(state.activeId)?.set(id, bubble);
-  assistantBuffers.get(state.activeId)?.set(id, '');
+  // NOTE: we used to pre-create the assistant bubble here, but that puts the
+  // bubble *above* any tool_use blocks emitted later in the same turn — so a
+  // multi-round turn (text → bash → text → bash → text) collapsed all text
+  // into one top bubble, with tools dangling below in the wrong order.
+  // The bubble is now created lazily by index.ts on the first `append` event,
+  // and re-created after every tool_use / tool_result so the chronological
+  // order in the DOM mirrors what Claude actually produced.
 
   const wireAttachments = state.pendingAttachments.map((a) => ({
     name: a.name,

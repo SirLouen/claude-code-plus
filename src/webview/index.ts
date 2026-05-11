@@ -154,19 +154,34 @@ window.addEventListener('message', (e: MessageEvent) => {
       break;
 
     case 'append': {
+      // Lazy-create the assistant bubble: a turn may interleave text and
+      // tool_use blocks (text → bash → text → bash → text). Each tool_use /
+      // tool_result *seals* the current bubble by removing it from the
+      // lookup map; the next text segment lands in a brand-new bubble appended
+      // AFTER the tool, so DOM order mirrors chronological order.
       const buffers = assistantBuffers.get(msg.convId);
       const bubbles = assistantBubbles.get(msg.convId);
-      const bubble = bubbles?.get(msg.msgId);
-      if (bubble && buffers) {
-        const buf = (buffers.get(msg.msgId) ?? '') + (msg.text ?? '');
-        buffers.set(msg.msgId, buf);
-        bubble.innerHTML = renderMarkdown(buf);
-        if (msg.convId === state.activeId) scrollToBottom();
+      if (!buffers || !bubbles) break;
+      let bubble = bubbles.get(msg.msgId);
+      if (!bubble) {
+        bubble = appendMsg(msg.convId, 'assistant', '', msg.msgId);
+        bubbles.set(msg.msgId, bubble);
+        buffers.set(msg.msgId, '');
       }
+      const buf = (buffers.get(msg.msgId) ?? '') + (msg.text ?? '');
+      buffers.set(msg.msgId, buf);
+      bubble.innerHTML = renderMarkdown(buf);
+      if (msg.convId === state.activeId) scrollToBottom();
       break;
     }
 
     case 'tool_use':
+      // Seal in-progress assistant bubbles — subsequent `append` events will
+      // spawn a fresh bubble appended after this tool block. The tool_use
+      // event doesn't carry a msgId, so we clear the whole per-conv lookup;
+      // any sealed bubble stays in the DOM, just no longer mutated.
+      assistantBubbles.get(msg.convId)?.clear();
+      assistantBuffers.get(msg.convId)?.clear();
       appendTool(msg.convId, msg.payload.name, msg.payload.input);
       break;
 
@@ -185,6 +200,10 @@ window.addEventListener('message', (e: MessageEvent) => {
     }
 
     case 'tool_result':
+      // Same seal trick as tool_use — text that follows a tool_result must
+      // land in a fresh bubble below the result, not retroactively above it.
+      assistantBubbles.get(msg.convId)?.clear();
+      assistantBuffers.get(msg.convId)?.clear();
       appendToolResult(msg.convId, msg.payload.content, msg.payload.isError);
       break;
 
