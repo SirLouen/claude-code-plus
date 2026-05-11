@@ -2,6 +2,7 @@ node_modules/
 out/
 *.vsix
 .vscode-test/
+.claude/
 
 # Webview build artifacts
 media/main.js

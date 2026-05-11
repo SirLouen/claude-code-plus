@@ -17,14 +17,14 @@ import {
 import { setupMarked, renderMarkdown } from './markdown';
 import { setStatus } from './status';
 import { appendMsg } from './containers';
-import { syncModeButton } from './composer';
+import { syncCtxIndicator, syncModeButton } from './composer';
 import { renderTabs } from './tabs';
 import { renderSessions } from './sessions';
 import { renderReplay } from './replay';
 import { setSlashCommands } from './slash-palette';
 import { setWorkspaceFiles } from './file-palette';
 import { onAccountInfoChanged, onAccountUsageChanged, onModelChanged, onUsageChanged } from './settings-panel';
-import { accountInfoState, accountUsageState, convUsage } from './state';
+import { accountInfoState, accountUsageState, convContext, convUsage } from './state';
 import { appendTool, appendToolResult, handlePermissionButtonClick } from './tools';
 import { appendQuestion, handleQuestionClick } from './questions';
 import { scrollToBottom } from './containers';
@@ -162,6 +162,20 @@ window.addEventListener('message', (e: MessageEvent) => {
       appendTool(msg.convId, msg.payload.name, msg.payload.input);
       break;
 
+    case 'usage': {
+      // Latest input the model had to process this turn = input + everything
+      // it read from cache + everything it just wrote to cache. That's the
+      // current context fill, in tokens.
+      const used = msg.inputTokens + msg.cacheReadTokens + msg.cacheCreationTokens;
+      convContext.set(msg.convId, {
+        model: msg.model,
+        inputTokens: used,
+        windowSize: windowSizeFor(msg.model),
+      });
+      if (msg.convId === state.activeId) syncCtxIndicator();
+      break;
+    }
+
     case 'tool_result':
       appendToolResult(msg.convId, msg.payload.content, msg.payload.isError);
       break;
@@ -211,7 +225,9 @@ window.addEventListener('message', (e: MessageEvent) => {
       assistantBubbles.get(msg.convId)?.clear();
       assistantBuffers.get(msg.convId)?.clear();
       convUsage.delete(msg.convId);
+      convContext.delete(msg.convId);
       onUsageChanged();
+      if (msg.convId === state.activeId) syncCtxIndicator();
       appendMsg(msg.convId, 'system', 'Chat cleared.');
       break;
     }
@@ -228,6 +244,18 @@ window.addEventListener('message', (e: MessageEvent) => {
 
 // Avoid unused suppressions (these are imported for their import-time side effects).
 void tabStatuses;
+
+/**
+ * Best-effort context-window lookup. The `[1m]` suffix Anthropic exposes
+ * (e.g. `claude-opus-4-7[1m]`) maps to the 1M-token window; everything else
+ * gets the conservative 200K default. Wrong-guessed values just yield a
+ * mis-scaled bar — never breaks behavior.
+ */
+function windowSizeFor(model: string): number {
+  if (!model) return 200_000;
+  if (model.endsWith('[1m]')) return 1_000_000;
+  return 200_000;
+}
 
 // ---------- Bootstrap ------------------------------------------------------
 post({ type: 'ready' });

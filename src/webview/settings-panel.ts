@@ -13,7 +13,7 @@
  *     surface area grows we can wire them properly.
  */
 import { post } from './bridge';
-import { settingsBtn } from './dom';
+import { composer, settingsBtn } from './dom';
 import { accountInfoState, accountUsageState, state, convUsage } from './state';
 
 interface ModelOption {
@@ -76,11 +76,15 @@ function open(): void {
     popup = document.createElement('div');
     popup.id = 'settings-popup';
     popup.setAttribute('role', 'dialog');
-    document.body.appendChild(popup);
+    // Append as a child of #composer (which is `position: relative`) so the
+    // popup's CSS `position: absolute` anchors above the toolbar, matching
+    // the mode-picker popup's pattern. This replaces the previous
+    // `position: fixed` + JS math approach, which could clip outside the
+    // webview iframe in narrow side bars.
+    composer.appendChild(popup);
     popup.addEventListener('click', onPopupClick);
   }
   popup.innerHTML = renderHtml();
-  position();
   popup.hidden = false;
   visible = true;
   // Ask the extension for the account-wide rollup. The extension will reply
@@ -119,17 +123,6 @@ export function onAccountUsageChanged(): void {
 /** Hook for index.ts to call when an `account_info` message arrives. */
 export function onAccountInfoChanged(): void {
   refresh();
-}
-
-function position(): void {
-  if (!popup) return;
-  const r = settingsBtn.getBoundingClientRect();
-  // Right-align the popup under the gear button. 6px gap.
-  const popupWidth = 320;
-  popup.style.position = 'fixed';
-  popup.style.top = `${Math.round(r.bottom + 6)}px`;
-  popup.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right))}px`;
-  popup.style.width = `${popupWidth}px`;
 }
 
 function onPopupClick(e: Event): void {

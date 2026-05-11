@@ -7,7 +7,7 @@ import type { ConversationInfo } from '../types';
 import { input, tabStrip } from './dom';
 import { messageContainers, state, tabStatuses, tabTitles } from './state';
 import { ensureContainer } from './containers';
-import { setBusy } from './composer';
+import { setBusy, syncCtxIndicator } from './composer';
 import { setStatus } from './status';
 import { statusLabel } from './utils';
 
@@ -64,6 +64,8 @@ export function renderTabs(list: ConversationInfo[], newActiveId?: string): void
 
   setBusy(s === 'thinking');
   input.disabled = false;
+  // Reflect this tab's latest context-% snapshot in the toolbar pill.
+  syncCtxIndicator();
 }
 
 function reflectStatusBar(s: string): void {

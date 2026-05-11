@@ -121,6 +121,16 @@ export type OutboundMessage =
   | { type: 'model'; model: string }
   | { type: 'effort'; effort: string }
   | {
+      /** Per-turn usage snapshot — drives the toolbar's "context %" indicator. */
+      type: 'usage';
+      convId: string;
+      model: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheCreationTokens: number;
+    }
+  | {
       type: 'account_usage';
       totalCostUsd: number;
       totalTurns: number;

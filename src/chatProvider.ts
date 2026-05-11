@@ -602,6 +602,19 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         });
         break;
 
+      case 'usage':
+        // Pass through verbatim — webview maintains its own per-conv latest.
+        this.post({
+          type: 'usage',
+          convId: conv.id,
+          model: evt.model,
+          inputTokens: evt.inputTokens,
+          outputTokens: evt.outputTokens,
+          cacheReadTokens: evt.cacheReadTokens,
+          cacheCreationTokens: evt.cacheCreationTokens,
+        });
+        break;
+
       case 'system':
         if (evt.subtype === 'init') {
           const data = evt.data as {

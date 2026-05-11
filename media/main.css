@@ -149,16 +149,32 @@ body {
 #history-btn:hover,
 #settings-btn:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-foreground); }
 
-/* ---------- Settings popup ---------- */
+/* ---------- Settings popup ----------
+ * Anchored as a child of #composer (which is `position: relative`) so the
+ * popup floats above the toolbar without needing JS positioning math.
+ * Same pattern as #mode-picker-pop — both pop UPWARD from the toolbar.
+ *
+ *   bottom: calc(100% + 6px)  → popup's bottom is 6px above the composer's
+ *                                top edge, so it covers the chat area.
+ *   left: 8px / right: 8px    → fills available horizontal space inside the
+ *                                composer's padding, capped at `max-width`.
+ */
 #settings-popup {
-  position: fixed;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 8px;
+  right: 8px;
+  width: auto;
+  max-width: 320px;
   z-index: 200;
   background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
   border: 1px solid var(--vscode-panel-border);
   border-radius: var(--radius);
   padding: 0;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
-  max-height: 70vh;
+  /* Cap height to the chat area (everything above the composer) minus a
+   * small gap, so we never extend above the messages region. */
+  max-height: calc(100vh - 100px);
   overflow-y: auto;
 }
 #settings-popup[hidden] { display: none; }
@@ -777,16 +793,104 @@ body {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 0;
+  gap: 4px;
   padding: 8px;
   border-top: 1px solid var(--vscode-panel-border);
   background: var(--vscode-sideBar-background);
 }
+/* Now contains only the textarea (full-width). Mode picker + send live in the
+   controls row below. */
 .composer-row {
   display: flex;
-  align-items: flex-end;
-  gap: 6px;
+  align-items: stretch;
 }
+
+/* Chat toolbar (bottom of the composer): utility buttons + context pill on
+   the left, mode picker + send on the right. `margin-left: auto` on the
+   right group pushes it across. */
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.composer-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.composer-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* When the utility buttons live in the composer (after composer.ts moves them),
+   reset the tab-bar styling so they don't look like tab-strip border-strip
+   buttons anymore. */
+#composer #settings-btn,
+#composer #history-btn {
+  border-left: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius);
+}
+#composer #settings-btn:hover,
+#composer #history-btn:hover {
+  background: var(--vscode-list-hoverBackground);
+  color: var(--vscode-foreground);
+}
+
+/* ---------- Context-% indicator ---------- */
+#ctx-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 22px;
+  border-radius: var(--radius);
+  border: 1px solid var(--code-border);
+  font-size: 11px;
+  color: var(--muted-fg);
+  background: transparent;
+  cursor: help;
+  user-select: none;
+  margin-left: 4px;
+}
+#ctx-indicator[hidden] { display: none; }
+
+.ctx-bar {
+  display: inline-block;
+  width: 48px;
+  height: 4px;
+  background: var(--vscode-input-background, rgba(127, 127, 127, 0.18));
+  border-radius: 2px;
+  overflow: hidden;
+}
+.ctx-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--vscode-charts-green, #4caf50);
+  transition: width 200ms ease-out, background 200ms ease-out;
+}
+.ctx-pct {
+  font-family: var(--vscode-editor-font-family, ui-monospace, monospace);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+/* Warning band: 50-80% */
+#ctx-indicator.warn { border-color: var(--vscode-charts-yellow, #d7b500); color: var(--vscode-charts-yellow, #d7b500); }
+#ctx-indicator.warn .ctx-bar-fill { background: var(--vscode-charts-yellow, #d7b500); }
+
+/* Danger band: 80%+ */
+#ctx-indicator.danger { border-color: var(--vscode-errorForeground, #f44336); color: var(--vscode-errorForeground, #f44336); }
+#ctx-indicator.danger .ctx-bar-fill { background: var(--vscode-errorForeground, #f44336); }
 
 /* Chip strip: shown above the textarea when images are pasted. */
 #chip-strip {

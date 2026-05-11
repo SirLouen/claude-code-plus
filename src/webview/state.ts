@@ -23,6 +23,20 @@ export interface ConvUsage {
 export const convUsage = new Map<string, ConvUsage>();
 
 /**
+ * Latest per-turn context snapshot per conversation. Drives the toolbar's
+ * "% of context used" pill. Updated on every `usage` event (one per assistant
+ * message), so it reflects mid-turn tool round-trips too.
+ */
+export interface ConvContext {
+  model: string;
+  /** Total input tokens this turn: input + cache_read + cache_creation. */
+  inputTokens: number;
+  /** Context window size for the model (e.g. 200_000 or 1_000_000). */
+  windowSize: number;
+}
+export const convContext = new Map<string, ConvContext>();
+
+/**
  * Account-wide usage rollup, populated when the settings popup requests it
  * (single broadcast may arrive twice — first stale, then fresh — see chatProvider).
  */

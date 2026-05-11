@@ -10,6 +10,16 @@ export type ClaudeEvent =
   | { kind: 'tool_result'; content: string; isError?: boolean }
   | { kind: 'system'; subtype: string; data: unknown }
   | { kind: 'error'; message: string }
+  | {
+      /** Snapshot of an assistant message's usage block — surfaces context size
+       *  per turn so the UI can show "X% of context used" in the toolbar. */
+      kind: 'usage';
+      model: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheCreationTokens: number;
+    }
   | { kind: 'done'; sessionId?: string; durationMs?: number; cost?: number };
 
 export interface SendOptions {
@@ -179,6 +189,22 @@ export class ClaudeClient {
             input: block.input,
           });
         }
+      }
+      // Surface the usage block so the toolbar can show "context %" live.
+      // Each assistant message in a turn may have its own usage (after each
+      // tool round-trip the input grows); we just push every one and let the
+      // webview overwrite its "latest" snapshot.
+      const u = evt.message.usage;
+      const model = evt.message.model;
+      if (u && typeof model === 'string') {
+        onEvent({
+          kind: 'usage',
+          model,
+          inputTokens: Number(u.input_tokens) || 0,
+          outputTokens: Number(u.output_tokens) || 0,
+          cacheReadTokens: Number(u.cache_read_input_tokens) || 0,
+          cacheCreationTokens: Number(u.cache_creation_input_tokens) || 0,
+        });
       }
       return;
     }

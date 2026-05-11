@@ -3,9 +3,9 @@
  * the permission-mode picker popup.
  */
 import { post } from './bridge';
-import { composer, input, sendBtn } from './dom';
+import { composer, historyBtn, input, sendBtn, settingsBtn } from './dom';
 import { reflectStatusBarMode, setStatus } from './status';
-import { state, type PendingAttachment } from './state';
+import { convContext, state, type PendingAttachment } from './state';
 import { appendMsg, appendUserMsg } from './containers';
 import { assistantBubbles, assistantBuffers, tabStatuses } from './state';
 import { newId } from './utils';
@@ -13,10 +13,19 @@ import { handleSlashPaletteKey, updateSlashPalette } from './slash-palette';
 import { handleFilePaletteKey, updateFilePalette } from './file-palette';
 import { tryHandleLocalCommand } from './slash-local';
 
-// ---------- DOM restructure (composer-row + chip-strip + picker) ------------
+// ---------- DOM restructure (composer-row + chip-strip + toolbar) ----------
+//
+// Final layout produced here:
+//   #composer (flex column)
+//     #chip-strip                     (attachments preview, hidden by default)
+//     .composer-row                   (just the textarea — full width)
+//     .composer-toolbar               (utility buttons left, mode picker + send right)
+//       .composer-toolbar-left        — ⚙ settings, ⌚ history, context-%  pill
+//       .composer-toolbar-right       — mode picker, ▶ send
+//
+// The `+` new-tab button stays in the tab bar — it's tab management, not a
+// chat utility.
 
-// Wrap the existing [textarea, send] children of #composer in a row so we
-// can stack a chip strip above them and slot the picker before send.
 const composerRow = document.createElement('div');
 composerRow.className = 'composer-row';
 while (composer.firstChild) composerRow.appendChild(composer.firstChild);
@@ -26,6 +35,37 @@ const chipStrip = document.createElement('div');
 chipStrip.id = 'chip-strip';
 chipStrip.hidden = true;
 composer.insertBefore(chipStrip, composerRow);
+
+// Build the toolbar up-front so the mode-picker code below can insert into
+// the right side, and so the context-% indicator can be slotted on the left.
+const toolbarRow = document.createElement('div');
+toolbarRow.className = 'composer-toolbar';
+
+const toolbarLeft = document.createElement('div');
+toolbarLeft.className = 'composer-toolbar-left';
+// Pull the utility buttons out of the tab bar.
+toolbarLeft.appendChild(settingsBtn);
+toolbarLeft.appendChild(historyBtn);
+
+// Context-% pill — hidden until we get our first `usage` event for this conv.
+const ctxIndicator = document.createElement('div');
+ctxIndicator.id = 'ctx-indicator';
+ctxIndicator.hidden = true;
+ctxIndicator.innerHTML =
+  '<span class="ctx-bar"><span class="ctx-bar-fill"></span></span>' +
+  '<span class="ctx-pct">--%</span>';
+toolbarLeft.appendChild(ctxIndicator);
+
+toolbarRow.appendChild(toolbarLeft);
+
+const toolbarRight = document.createElement('div');
+toolbarRight.className = 'composer-toolbar-right';
+if (sendBtn.parentNode === composerRow) {
+  toolbarRight.appendChild(sendBtn);
+}
+toolbarRow.appendChild(toolbarRight);
+
+composer.appendChild(toolbarRow);
 
 // ---------- Permission-mode picker -----------------------------------------
 
@@ -93,10 +133,12 @@ for (const opt of PERMISSION_MODE_OPTIONS) {
 }
 modeWrap.appendChild(modePop);
 
-if (sendBtn.parentNode === composerRow) {
-  composerRow.insertBefore(modeWrap, sendBtn);
+// Slot the mode picker into the toolbar's right group, just before the send
+// button.
+if (sendBtn.parentNode === toolbarRight) {
+  toolbarRight.insertBefore(modeWrap, sendBtn);
 } else {
-  composerRow.appendChild(modeWrap);
+  toolbarRight.appendChild(modeWrap);
 }
 
 export function syncModeButton(): void {
@@ -113,6 +155,32 @@ export function syncModeButton(): void {
   if (state.currentPermissionMode) {
     reflectStatusBarMode(opt.label);
   }
+}
+
+/**
+ * Refresh the toolbar's context-% pill from the active conversation's latest
+ * snapshot. Called from `index.ts` whenever a `usage` event arrives for the
+ * active tab AND whenever the active tab changes.
+ */
+export function syncCtxIndicator(): void {
+  const fillEl = ctxIndicator.querySelector('.ctx-bar-fill') as HTMLElement | null;
+  const pctEl  = ctxIndicator.querySelector('.ctx-pct')      as HTMLElement | null;
+  const ctx = state.activeId ? convContext.get(state.activeId) : undefined;
+  if (!ctx || !ctx.windowSize) {
+    ctxIndicator.hidden = true;
+    return;
+  }
+  const pct = Math.min(100, Math.max(0, (ctx.inputTokens / ctx.windowSize) * 100));
+  ctxIndicator.hidden = false;
+  ctxIndicator.classList.toggle('warn', pct >= 50 && pct < 80);
+  ctxIndicator.classList.toggle('danger', pct >= 80);
+  if (fillEl) fillEl.style.width = `${pct.toFixed(1)}%`;
+  if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+  // Tooltip with the exact numbers for power users.
+  const used = ctx.inputTokens.toLocaleString();
+  const win  = ctx.windowSize.toLocaleString();
+  ctxIndicator.title =
+    `Context: ${used} / ${win} tokens (${pct.toFixed(1)}%) · ${ctx.model}`;
 }
 
 modeBtn.addEventListener('click', (e) => {
