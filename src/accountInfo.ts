@@ -26,15 +26,24 @@ export interface AccountInfo {
   organizationUuid?: string;
   /** OAuth access expires at ms epoch — useful for "session expires in N min" UX. */
   expiresAt?: number;
+  /** `mtime` of the credentials file in ms epoch. The CLI bumps this on token
+   *  refresh — useful for spotting whether OAuth has been touched recently. */
+  credentialsMtime?: number;
   /** CLI version string from system/init (passed in separately, not read here). */
 }
 
-const CREDENTIALS_PATH = path.join(os.homedir(), '.claude', '.credentials.json');
+export const CREDENTIALS_PATH = path.join(os.homedir(), '.claude', '.credentials.json');
 
 export async function loadAccountInfo(): Promise<AccountInfo> {
   let creds: any = {};
+  let credentialsMtime: number | undefined;
   try {
-    creds = JSON.parse(await fs.promises.readFile(CREDENTIALS_PATH, 'utf8'));
+    const [data, stat] = await Promise.all([
+      fs.promises.readFile(CREDENTIALS_PATH, 'utf8'),
+      fs.promises.stat(CREDENTIALS_PATH),
+    ]);
+    creds = JSON.parse(data);
+    credentialsMtime = stat.mtimeMs;
   } catch {
     // No credentials file → either logged out or using API key via env.
     return { authMethod: 'unknown' };
@@ -52,6 +61,7 @@ export async function loadAccountInfo(): Promise<AccountInfo> {
     rateLimitLabel: rateLimitLabelFor(tier),
     organizationUuid: typeof creds.organizationUuid === 'string' ? creds.organizationUuid : undefined,
     expiresAt: typeof oa.expiresAt === 'number' ? oa.expiresAt : undefined,
+    credentialsMtime,
   };
 }
 

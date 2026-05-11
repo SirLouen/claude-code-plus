@@ -56,11 +56,15 @@ export const accountUsageState: { current?: AccountUsageView; loading: boolean }
 /** Account info (auth method, plan, rate-limit tier, org UUID, CLI version). */
 export interface AccountInfoView {
   authMethod: string;
+  subscriptionType?: string;
   planLabel?: string;
+  rateLimitTier?: string;
   rateLimitLabel?: string;
   organizationUuid?: string;
   manageUrl: string;
   claudeCodeVersion?: string;
+  /** mtime of `~/.claude/.credentials.json` — surfaces "last refreshed" age. */
+  credentialsMtime?: number;
 }
 export const accountInfoState: { current?: AccountInfoView } = { current: undefined };
 

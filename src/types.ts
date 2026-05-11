@@ -92,6 +92,7 @@ export type InboundMessage =
   | { type: 'set_effort'; effort: string }
   | { type: 'request_account_usage' }
   | { type: 'open_url'; url: string }
+  | { type: 'reauthenticate' }
   | {
       type: 'accept_permission';
       convId: string;
@@ -142,11 +143,14 @@ export type OutboundMessage =
   | {
       type: 'account_info';
       authMethod: string;
+      subscriptionType?: string;
       planLabel?: string;
+      rateLimitTier?: string;
       rateLimitLabel?: string;
       organizationUuid?: string;
       manageUrl: string;
       claudeCodeVersion?: string;
+      credentialsMtime?: number;
     }
   | { type: 'conversations'; list: ConversationInfo[]; activeId?: string }
   | { type: 'append'; convId: string; msgId: string; text: string }

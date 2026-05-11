@@ -15,6 +15,7 @@
 import { post } from './bridge';
 import { composer, settingsBtn } from './dom';
 import { accountInfoState, accountUsageState, state, convUsage } from './state';
+import { humanAgo, subscriptionLooksInconsistent } from './utils';
 
 interface ModelOption {
   /** The string we ship to the CLI as `--model`. Empty = CLI default. */
@@ -127,6 +128,16 @@ export function onAccountInfoChanged(): void {
 
 function onPopupClick(e: Event): void {
   const t = e.target as HTMLElement;
+  // IMPORTANT: check effort first — effort rows carry BOTH `.settings-effort-row`
+  // and `.settings-model-row` (the latter only for shared styling), so the
+  // model branch would otherwise swallow effort clicks and post an empty model.
+  const effortRow = t.closest('.settings-effort-row') as HTMLElement | null;
+  if (effortRow) {
+    const value = effortRow.dataset.effort ?? '';
+    if (value === state.currentEffort) return;
+    post({ type: 'set_effort', effort: value });
+    return;
+  }
   const modelRow = t.closest('.settings-model-row') as HTMLElement | null;
   if (modelRow) {
     const value = modelRow.dataset.model ?? '';
@@ -134,11 +145,11 @@ function onPopupClick(e: Event): void {
     post({ type: 'set_model', model: value });
     return;
   }
-  const effortRow = t.closest('.settings-effort-row') as HTMLElement | null;
-  if (effortRow) {
-    const value = effortRow.dataset.effort ?? '';
-    if (value === state.currentEffort) return;
-    post({ type: 'set_effort', effort: value });
+  const reauth = t.closest('[data-action="reauthenticate"]') as HTMLElement | null;
+  if (reauth) {
+    e.preventDefault();
+    post({ type: 'reauthenticate' });
+    hide();
     return;
   }
   const link = t.closest('.settings-link') as HTMLAnchorElement | null;
@@ -249,6 +260,23 @@ function renderAccountSection(): string {
     if (a.rateLimitLabel) {
       rows.push(`<div class="settings-stat"><span>Rate limits</span><span class="settings-stat-value">${escape(a.rateLimitLabel)}</span></div>`);
     }
+    if (a.credentialsMtime) {
+      rows.push(
+        `<div class="settings-stat" title="mtime of ~/.claude/.credentials.json — bumped by the CLI on every OAuth token refresh.">` +
+          `<span>Refreshed</span><span class="settings-stat-value">${escape(humanAgo(a.credentialsMtime))}</span>` +
+        `</div>`,
+      );
+    }
+    // Plan vs rate-limit mismatch usually means the user upgraded but the
+    // CLI hasn't re-signed in yet. Surface a fix-it hint inline.
+    if (subscriptionLooksInconsistent(a.subscriptionType, a.rateLimitTier)) {
+      rows.push(
+        `<div class="settings-warning" title="Plan and rate-limit tier disagree — the OAuth credentials file stamps the tier at sign-in and doesn't refresh on plan changes.">` +
+          `<span class="settings-warning-icon" aria-hidden="true">⚠</span>` +
+          `<span class="settings-warning-text">Plan and rate-limit tier disagree — re-authenticate to refresh.</span>` +
+        `</div>`,
+      );
+    }
     if (a.organizationUuid) {
       // UUIDs are long; use ellipsis-friendly mono.
       const short = a.organizationUuid.slice(0, 8) + '…';
@@ -269,6 +297,12 @@ function renderAccountSection(): string {
     `<a class="settings-link" href="#" data-url="${escape(url)}" title="${escape(url)}">` +
       `Manage usage on claude.ai →` +
     `</a>`,
+  );
+  rows.push(
+    `<button class="settings-link settings-link-button" type="button" data-action="reauthenticate" ` +
+      `title="Runs 'claude auth logout && claude auth login' in a new terminal — refreshes the cached plan + rate-limit tier.">` +
+      `Re-authenticate (opens terminal) →` +
+    `</button>`,
   );
 
   return `

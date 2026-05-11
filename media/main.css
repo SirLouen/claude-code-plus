@@ -323,6 +323,33 @@ body {
 .settings-link:hover {
   text-decoration: underline;
 }
+/* When `.settings-link` is rendered as a <button> (e.g. Re-authenticate),
+   strip the UA chrome so it sits flush with the anchor sibling above. */
+.settings-link-button {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-top: 1px dashed var(--vscode-panel-border);
+  cursor: pointer;
+  font: inherit;
+}
+
+/* Plan/tier disagreement banner — sits between the regular stat rows. */
+.settings-warning {
+  display: flex;
+  gap: 6px;
+  margin: 6px 8px 2px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--vscode-inputValidation-warningForeground, #b89500);
+  background: var(--vscode-inputValidation-warningBackground, rgba(184, 149, 0, 0.12));
+  border: 1px solid var(--vscode-inputValidation-warningBorder, rgba(184, 149, 0, 0.5));
+  border-radius: 3px;
+}
+.settings-warning-icon { flex: 0 0 auto; }
+.settings-warning-text { flex: 1 1 auto; }
 
 /* ---------- Tab rename pencil + inline input ---------- */
 .tab-rename {

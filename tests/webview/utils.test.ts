@@ -16,6 +16,7 @@ import {
   parseToolUseError,
   shortenPathForLabel,
   statusLabel,
+  subscriptionLooksInconsistent,
   type SlashCommand,
 } from '../../src/webview/utils';
 
@@ -69,6 +70,25 @@ describe('humanAgo', () => {
     expect(humanAgo(now - 1 * 24 * 60 * 60 * 1000)).toBe('1 day ago');
     expect(humanAgo(now - 90 * 24 * 60 * 60 * 1000)).toBe('3 months ago');
     expect(humanAgo(now - 400 * 24 * 60 * 60 * 1000)).toBe('1 year ago');
+  });
+});
+
+describe('subscriptionLooksInconsistent', () => {
+  it('returns false when either input is missing — silent until both arrive', () => {
+    expect(subscriptionLooksInconsistent(undefined, undefined)).toBe(false);
+    expect(subscriptionLooksInconsistent('max', undefined)).toBe(false);
+    expect(subscriptionLooksInconsistent(undefined, 'default_claude_max_5x')).toBe(false);
+  });
+  it('treats matching pairs as consistent (substring, case-insensitive)', () => {
+    expect(subscriptionLooksInconsistent('max', 'default_claude_max_5x')).toBe(false);
+    expect(subscriptionLooksInconsistent('max', 'default_claude_max_20x')).toBe(false);
+    expect(subscriptionLooksInconsistent('pro', 'default_claude_pro')).toBe(false);
+    expect(subscriptionLooksInconsistent('Max', 'DEFAULT_CLAUDE_MAX_5X')).toBe(false);
+  });
+  it('flags pairs where the plan name is missing from the tier — stale credentials', () => {
+    // User upgraded to max but the credentials file still encodes pro-tier limits.
+    expect(subscriptionLooksInconsistent('max', 'default_claude_pro')).toBe(true);
+    expect(subscriptionLooksInconsistent('enterprise', 'default_claude_max_5x')).toBe(true);
   });
 });
 

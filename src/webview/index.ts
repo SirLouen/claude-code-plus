@@ -124,11 +124,14 @@ window.addEventListener('message', (e: MessageEvent) => {
     case 'account_info':
       accountInfoState.current = {
         authMethod: msg.authMethod,
+        subscriptionType: msg.subscriptionType,
         planLabel: msg.planLabel,
+        rateLimitTier: msg.rateLimitTier,
         rateLimitLabel: msg.rateLimitLabel,
         organizationUuid: msg.organizationUuid,
         manageUrl: msg.manageUrl,
         claudeCodeVersion: msg.claudeCodeVersion,
+        credentialsMtime: msg.credentialsMtime,
       };
       onAccountInfoChanged();
       break;

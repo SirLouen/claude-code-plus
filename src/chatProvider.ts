@@ -7,7 +7,7 @@ import { listSessions, readSessionForReplay, sessionFilePath } from './sessionSt
 import { TitleStore } from './titleStore';
 import { loadWorkspaceFiles } from './workspaceFiles';
 import { loadAccountUsage, type AccountUsage } from './usageStats';
-import { loadAccountInfo, MANAGE_USAGE_URL } from './accountInfo';
+import { loadAccountInfo, CREDENTIALS_PATH, MANAGE_USAGE_URL } from './accountInfo';
 import { normalizeAskUserQuestion } from './messageHelpers';
 import {
   AnswerForQuestion,
@@ -105,6 +105,16 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       vscode.workspace.onDidChangeWorkspaceFolders(scheduleRefresh),
     );
 
+    // Watch ~/.claude/.credentials.json so account info (auth method, plan,
+    // tier, refreshed-at) live-updates after `claude auth login` finishes —
+    // no reload needed. We use fs.watchFile (polling) instead of fs.watch so
+    // the watcher survives the file being re-created during logout/login.
+    const credentialsListener = (): void => { this.broadcastAccountInfo(); };
+    fs.watchFile(CREDENTIALS_PATH, { interval: 2000 }, credentialsListener);
+    this.context.subscriptions.push({
+      dispose: () => fs.unwatchFile(CREDENTIALS_PATH, credentialsListener),
+    });
+
     webviewView.webview.onDidReceiveMessage((msg: InboundMessage) => {
       switch (msg.type) {
         case 'ready':
@@ -165,6 +175,18 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
             vscode.env.openExternal(vscode.Uri.parse(msg.url));
           }
           break;
+        case 'reauthenticate': {
+          // Open a terminal and run the CLI's logout/login flow. We can't
+          // do this headlessly — `claude auth login` opens a browser for
+          // OAuth, which requires the user's interaction. The file watcher
+          // on ~/.claude/.credentials.json (registered in resolveWebviewView)
+          // will pick up the post-login changes automatically and re-broadcast
+          // the account info, so the popup updates without a reload.
+          const term = vscode.window.createTerminal('CC Plus: Re-authenticate');
+          term.show();
+          term.sendText('claude auth logout && claude auth login');
+          break;
+        }
         case 'accept_permission':
           this.handleAcceptPermission(msg.convId, msg.msgId);
           break;
@@ -517,11 +539,14 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       this.post({
         type: 'account_info',
         authMethod: info.authMethod,
+        subscriptionType: info.subscriptionType,
         planLabel: info.planLabel,
+        rateLimitTier: info.rateLimitTier,
         rateLimitLabel: info.rateLimitLabel,
         organizationUuid: info.organizationUuid,
         manageUrl: MANAGE_USAGE_URL,
         claudeCodeVersion: this.claudeCodeVersion,
+        credentialsMtime: info.credentialsMtime,
       });
     } catch {
       /* swallow — popup will just lack the Account section */

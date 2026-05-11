@@ -310,6 +310,28 @@ export function shortenPathForLabel(p: string, max = 60): string {
   return '…/' + tail.join('/');
 }
 
+/**
+ * Heuristic: does the `rateLimitTier` field look out of sync with the
+ * `subscriptionType` field stored in the same OAuth credentials object?
+ *
+ * Observed shapes:
+ *   max + default_claude_max_5x     ✓ consistent
+ *   max + default_claude_max_20x    ✓ consistent
+ *   pro + default_claude_pro        ✓ consistent
+ *   max + default_claude_pro        ✗ inconsistent — file is stale
+ *
+ * Rule of thumb: the subscription name should appear (case-insensitively) in
+ * the tier string. If it doesn't, the credentials file is almost certainly
+ * stale and re-authentication will fix it.
+ */
+export function subscriptionLooksInconsistent(
+  subscriptionType: string | undefined,
+  rateLimitTier: string | undefined,
+): boolean {
+  if (!subscriptionType || !rateLimitTier) return false;
+  return !rateLimitTier.toLowerCase().includes(subscriptionType.toLowerCase());
+}
+
 export function statusLabel(s: string | undefined): string {
   switch (s) {
     case 'thinking': return 'thinking…';
