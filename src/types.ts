@@ -50,6 +50,20 @@ export interface ImageAttachment {
   base64: string;
 }
 
+/**
+ * Snapshot of the user's active VS Code editor, surfaced to the webview as a
+ * chip in the chat toolbar. Omitted (or `payload: undefined`) means no
+ * file-scheme editor is focused — the chip should hide.
+ */
+export interface EditorContextWire {
+  /** Workspace-relative POSIX path, e.g. "src/foo.ts". Used in the @-mention. */
+  relPath: string;
+  /** Basename for the chip label (compact display). */
+  fileLabel: string;
+  /** Present iff the user has a non-empty selection. 1-indexed, inclusive. */
+  selection?: { startLine: number; endLine: number };
+}
+
 export interface SessionListItem {
   id: string;
   title: string;
@@ -170,6 +184,11 @@ export type OutboundMessage =
   | { type: 'slash_commands'; commands: string[] }
   | { type: 'workspace_files'; files: string[] }
   | { type: 'sessions'; list: SessionListItem[] }
+  | {
+      /** Active editor + selection snapshot. `payload: undefined` ⇒ hide chip. */
+      type: 'editor_context';
+      payload?: EditorContextWire;
+    }
   | {
       type: 'replay';
       convId: string;

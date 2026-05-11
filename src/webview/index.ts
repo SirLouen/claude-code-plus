@@ -17,7 +17,7 @@ import {
 import { setupMarked, renderMarkdown } from './markdown';
 import { setStatus } from './status';
 import { appendMsg } from './containers';
-import { syncCtxIndicator, syncModeButton } from './composer';
+import { syncCtxIndicator, syncEditorContextChip, syncModeButton } from './composer';
 import { renderTabs } from './tabs';
 import { renderSessions } from './sessions';
 import { renderReplay } from './replay';
@@ -142,6 +142,11 @@ window.addEventListener('message', (e: MessageEvent) => {
 
     case 'workspace_files':
       setWorkspaceFiles(msg.files || []);
+      break;
+
+    case 'editor_context':
+      state.editorContext = msg.payload;
+      syncEditorContextChip();
       break;
 
     case 'conversations':

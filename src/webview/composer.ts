@@ -56,6 +56,62 @@ ctxIndicator.innerHTML =
   '<span class="ctx-pct">--%</span>';
 toolbarLeft.appendChild(ctxIndicator);
 
+// File-context chip — auto-tracks the active editor; click to dismiss for
+// this conversation (it'll reappear when the user moves the cursor again).
+const editorChip = document.createElement('button');
+editorChip.type = 'button';
+editorChip.id = 'editor-context-chip';
+editorChip.hidden = true;
+editorChip.title = 'Active file — included as @-mention when you send';
+toolbarLeft.appendChild(editorChip);
+editorChip.addEventListener('click', () => {
+  // Soft-hide for this paint; next editor event will repopulate.
+  state.editorContext = undefined;
+  syncEditorContextChip();
+});
+
+/** Re-render the chip from `state.editorContext`. Called by index.ts on
+ *  every `editor_context` message. */
+export function syncEditorContextChip(): void {
+  const ctx = state.editorContext;
+  if (!ctx) {
+    editorChip.hidden = true;
+    editorChip.textContent = '';
+    return;
+  }
+  const range = ctx.selection
+    ? ctx.selection.startLine === ctx.selection.endLine
+      ? `:L${ctx.selection.startLine}`
+      : `:L${ctx.selection.startLine}-${ctx.selection.endLine}`
+    : '';
+  editorChip.hidden = false;
+  // Plain text — escaped automatically by textContent assignment.
+  editorChip.textContent = `📄 ${ctx.fileLabel}${range}`;
+  editorChip.title = `@${ctx.relPath}${range} — click to dismiss`;
+}
+
+/**
+ * Prepend the active-editor @-mention (and a selection note, if any) to the
+ * user's typed text. No-op when no chip is showing or when the user already
+ * @-mentioned the same path (avoids double-attaching after using the palette).
+ */
+function withEditorContext(text: string): string {
+  const ctx = state.editorContext;
+  if (!ctx) return text;
+  const mention = `@${ctx.relPath}`;
+  if (text.includes(mention)) return text;
+  if (ctx.selection) {
+    const range = ctx.selection.startLine === ctx.selection.endLine
+      ? `L${ctx.selection.startLine}`
+      : `L${ctx.selection.startLine}-${ctx.selection.endLine}`;
+    // The CLI's @-mention resolves the whole file; the line-range note tells
+    // Claude which part the user was actually looking at.
+    const prefix = `${mention} (focus: ${range})`;
+    return text ? `${prefix}\n\n${text}` : prefix;
+  }
+  return text ? `${mention}\n\n${text}` : mention;
+}
+
 toolbarRow.appendChild(toolbarLeft);
 
 const toolbarRight = document.createElement('div');
@@ -308,8 +364,12 @@ function sendOrCancel(): void {
     post({ type: 'cancel', convId: state.activeId });
     return;
   }
-  const text = input.value.trim();
-  if (!text && state.pendingAttachments.length === 0) return;
+  const rawText = input.value.trim();
+  if (!rawText && state.pendingAttachments.length === 0) return;
+  // Prepend the editor-context @-mention (if any) so Claude sees the active
+  // file. The user sees the augmented text in their bubble — matches how the
+  // existing @-mention palette works.
+  const text = withEditorContext(rawText);
 
   // Intercept locally-handled slash commands (clear, help, title, exit,
   // resume) BEFORE forwarding anything to Claude. Anything tryHandleLocalCommand

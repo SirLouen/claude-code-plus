@@ -2,7 +2,7 @@
  * Shared mutable state for the webview. All cross-module state lives here so
  * we can find every mutation by grep.
  */
-import type { SessionListItem } from '../types';
+import type { EditorContextWire, SessionListItem } from '../types';
 
 export interface PendingAttachment {
   id: string;
@@ -90,4 +90,6 @@ export const state = {
   pendingAttachments: [] as PendingAttachment[],
   /** Most recent sessions list returned from the extension (for filtering). */
   cachedSessions: [] as SessionListItem[],
+  /** Latest active-editor snapshot — drives the file-context chip in the toolbar. */
+  editorContext: undefined as EditorContextWire | undefined,
 };

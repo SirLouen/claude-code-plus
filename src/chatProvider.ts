@@ -115,6 +115,22 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       dispose: () => fs.unwatchFile(CREDENTIALS_PATH, credentialsListener),
     });
 
+    // Active-editor / selection tracker — drives the file-context chip in the
+    // composer toolbar. Selection change fires on every cursor move, so we
+    // debounce slightly to avoid spamming the webview while the user drags.
+    let editorTimer: NodeJS.Timeout | undefined;
+    const scheduleEditorBroadcast = () => {
+      if (editorTimer) clearTimeout(editorTimer);
+      editorTimer = setTimeout(() => {
+        editorTimer = undefined;
+        this.broadcastEditorContext();
+      }, 80);
+    };
+    this.context.subscriptions.push(
+      vscode.window.onDidChangeActiveTextEditor(scheduleEditorBroadcast),
+      vscode.window.onDidChangeTextEditorSelection(scheduleEditorBroadcast),
+    );
+
     webviewView.webview.onDidReceiveMessage((msg: InboundMessage) => {
       switch (msg.type) {
         case 'ready':
@@ -229,6 +245,40 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     this.broadcastWorkspaceFiles();
     // Account info from local credentials — fast file read, no API call.
     this.broadcastAccountInfo();
+    // Seed the editor-context chip with whatever's already focused.
+    this.broadcastEditorContext();
+  }
+
+  /**
+   * Snapshot the active text editor (file path + selection range, if any) and
+   * ship it as the `editor_context` chip. We deliberately ignore non-file
+   * URIs (Output panel, Settings, our own webview, virtual schemes from
+   * extensions) — those aren't useful as @-mention targets.
+   */
+  private broadcastEditorContext(): void {
+    const editor = vscode.window.activeTextEditor;
+    if (!editor || editor.document.uri.scheme !== 'file') {
+      this.post({ type: 'editor_context', payload: undefined });
+      return;
+    }
+    const uri = editor.document.uri;
+    const rel = vscode.workspace.asRelativePath(uri, false);
+    // POSIX slashes for the @-mention regardless of host OS.
+    const relPath = rel.split(path.sep).join('/');
+    const fileLabel = path.basename(uri.fsPath);
+
+    let selection: { startLine: number; endLine: number } | undefined;
+    const sel = editor.selection;
+    if (sel && !sel.isEmpty) {
+      // VS Code lines are 0-indexed; convert to 1-indexed for display.
+      // If the selection ends at column 0 of a line, the visual selection
+      // doesn't actually include that line — round it down.
+      const startLine = sel.start.line + 1;
+      const endLineRaw = sel.end.character === 0 ? sel.end.line : sel.end.line + 1;
+      const endLine = Math.max(startLine, endLineRaw);
+      selection = { startLine, endLine };
+    }
+    this.post({ type: 'editor_context', payload: { relPath, fileLabel, selection } });
   }
 
   /**

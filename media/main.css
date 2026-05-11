@@ -890,6 +890,33 @@ body {
 }
 #ctx-indicator[hidden] { display: none; }
 
+/* Active-editor chip — auto-tracks the focused VS Code editor and prepends an
+   @-mention to the prompt on send. Click to dismiss for the current turn. */
+#editor-context-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--code-border);
+  background: transparent;
+  color: var(--muted-fg);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+  margin-left: 4px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#editor-context-chip:hover {
+  color: var(--vscode-foreground);
+  border-color: var(--vscode-focusBorder, var(--code-border));
+}
+#editor-context-chip[hidden] { display: none; }
+
 .ctx-bar {
   display: inline-block;
   width: 48px;
