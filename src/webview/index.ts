@@ -190,10 +190,22 @@ window.addEventListener('message', (e: MessageEvent) => {
       // it read from cache + everything it just wrote to cache. That's the
       // current context fill, in tokens.
       const used = msg.inputTokens + msg.cacheReadTokens + msg.cacheCreationTokens;
+      // Window-size detection is fuzzy: the CLI emits the bare model id
+      // (e.g. `claude-opus-4-7`) even when running on the `[1m]` variant, so
+      // we can't tell from the model field alone. Auto-grow to 1M the first
+      // time we observe usage that exceeds the 200K default — once promoted,
+      // stay promoted for the rest of the conversation.
+      const prev = convContext.get(msg.convId);
+      const detected = windowSizeFor(msg.model);
+      const windowSize = Math.max(
+        detected,
+        prev?.windowSize ?? 0,
+        used > 200_000 ? 1_000_000 : 0,
+      );
       convContext.set(msg.convId, {
         model: msg.model,
         inputTokens: used,
-        windowSize: windowSizeFor(msg.model),
+        windowSize,
       });
       if (msg.convId === state.activeId) syncCtxIndicator();
       break;
@@ -274,9 +286,10 @@ void tabStatuses;
 
 /**
  * Best-effort context-window lookup. The `[1m]` suffix Anthropic exposes
- * (e.g. `claude-opus-4-7[1m]`) maps to the 1M-token window; everything else
- * gets the conservative 200K default. Wrong-guessed values just yield a
- * mis-scaled bar — never breaks behavior.
+ * (e.g. `claude-opus-4-7[1m]`) maps to the 1M-token window. The CLI does NOT
+ * always include that suffix in the model field of streamed assistant
+ * messages — so this is just a first-guess; the `usage` handler auto-grows
+ * to 1M as soon as observed usage exceeds the 200K default.
  */
 function windowSizeFor(model: string): number {
   if (!model) return 200_000;
